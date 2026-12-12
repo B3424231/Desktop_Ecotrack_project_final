@@ -32,6 +32,18 @@ stale or incomplete backend and run the isolated frozen-model check before
 including the public cloud configuration. Private credentials and SQLite data
 must remain outside the installer.
 
+For the Group 03 Windows MSI, run the same verified backend preparation and
+select the MSI target:
+
+```powershell
+npm run package:prepare
+npx electron-builder --win msi --x64 --publish never
+```
+
+A clean per-user MSI installation passed startup, renderer login and local
+backend checks on Windows 10. The NSIS setup failed in its System.dll plugin
+on that host, so the submission distributes the MSI target.
+
 A successful backend check does not verify installation, upgrade, real cloud
 permissions or physical AC/Bluetooth/Wi-Fi/IR behavior. Run the appropriate
 fresh-profile installer and hardware checks separately.
