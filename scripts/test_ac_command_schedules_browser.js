@@ -15,22 +15,121 @@ const {chromium}=require(process.env.ECOTRACK_PLAYWRIGHT || 'playwright');
   await page.locator('#acs-binding').waitFor();
   assert.match(await page.locator('#acs-binding').innerText(),/AC device fixture.*IR transmitter unavailable/);
   assert.equal(await page.locator('#acs-binding').isDisabled(),true);
-  assert.equal(await page.getByRole('button',{name:'Add schedule'}).isDisabled(),true);
+  assert.equal(await page.getByRole('button',{name:'Add AC action'}).isDisabled(),true);
   assert.match(await page.locator('.acs-empty').innerText(),/reports no IR transmitter/i);
   assert.doesNotMatch(await page.locator('#manager').innerText(),/No AC devices in this room/);
   await page.evaluate(()=>{window.registered[0].device_mode='monitoring';window.registered[0].cloud_state.capabilities.ir_transmitter=true;window.eligible=[{node_id:'controller',aircon_id:'ac',device_id:'hardware',room_id:'room-1',device_name:'AC device fixture'}];window.manager.setContext({roomId:'room-1'});});
   await page.waitForFunction(()=>document.getElementById('acs-binding')?.textContent.includes('Monitoring only'));
-  assert.equal(await page.getByRole('button',{name:'Add schedule'}).isDisabled(),true,'Monitoring-only registrations cannot become command bindings');
+  assert.equal(await page.getByRole('button',{name:'Add AC action'}).isDisabled(),true,'Monitoring-only registrations cannot become command bindings');
   await page.evaluate(()=>{window.registered[0].device_mode='both';window.manager.setContext({roomId:'room-1'});});
   await page.waitForFunction(()=>!document.querySelector('[data-add]')?.disabled);
   assert.equal(await page.locator('#acs-binding option:enabled').count(),1,'A server-validated IR binding becomes selectable');
   await page.evaluate(()=>{window.registered=[];window.manager.setContext({roomId:'empty-room'});});
   await page.waitForFunction(()=>document.getElementById('acs-binding')?.textContent.includes('No AC devices in this room'));
-  assert.equal(await page.getByRole('button',{name:'Add schedule'}).isDisabled(),true);
+  assert.equal(await page.getByRole('button',{name:'Add AC action'}).isDisabled(),true);
   assert.equal(await page.evaluate(()=>window.calls.some(call=>call.name!=='ecotrack_list_ac_command_schedules')),false,'Availability checks only read schedules');
   await page.close(); console.log('PASS registered IR-unavailable, monitoring-only, eligible and empty-room devices');
  }
 
+
+ // A rejected enable belongs to its row and keeps the original setting.
+ {
+  const page=await browser.newPage();
+  await page.setContent('<div id="acs-commands" class="acs-panel"></div>');
+  await page.addScriptTag({path:path.resolve('public/js/ac-command-schedules.js')});
+  await page.evaluate(()=>{
+   const device={node_id:'n',aircon_id:'a',device_id:'d',room_id:'r',profile:{asset_tag:'room-ac'}};
+   const schedule={id:'s',node_id:'n',aircon_id:'a',weekdays:[3],local_time:'15:44',enabled:false,action:'turn_on'};
+   window.supabaseClient={rpc:async name=>name==='ecotrack_list_ac_command_schedules'
+    ? {data:{devices:[device],schedules:[schedule],runs:[],automation:[],health:{}}}
+    : {error:{code:'P0001',message:'Disable or verify turbo using manual control before enabling this preset'}}};
+   window.EcoTrackCommandSchedules.mountManager(document.querySelector('#acs-commands'),{roomId:'r'});
+  });
+  const toggle=page.locator('[data-enabled="s"]');
+  await toggle.click();
+  const recovery=page.locator('td .acs-row-error a');
+  await recovery.waitFor();
+  assert.equal(await toggle.isChecked(),false);
+  assert.equal(await recovery.getAttribute('href'),'control.html?id=room-ac');
+  assert.match(await recovery.locator('..').innerText(),/switch turbo off/i);
+  assert.equal(await page.locator('.acs-error').textContent(),'');
+  await page.close();console.log('PASS rejected turbo preset keeps schedule disabled and links its AC');
+ }
+
+ // Polls retain the table, disclosure, focus and last good empty state.
+ {
+  const page = await browser.newPage({ timezoneId: 'America/Los_Angeles' });
+  await page.setContent('<div id="acs-commands" class="acs-panel"></div>');
+  await page.addStyleTag({ path: path.resolve('public/css/ac-command-schedules.css') });
+  await page.evaluate(() => {
+   const device = { node_id: 'n', aircon_id: 'a', device_id: 'd', room_id: 'r', device_name: 'Controller', aircon_name: 'AC', cloud_state: {} };
+   const schedule = { id: 's', node_id: 'n', aircon_id: 'a', weekdays: [1], local_time: '08:00', action: 'turn_off', enabled: true };
+   window.results = { devices: [device], schedules: [schedule], automation: [], runs: [] };
+   window.setInterval = callback => { window.tick = callback; return 1; };
+   window.supabaseClient = { rpc: async () => {
+    if (window.readPending) await new Promise(resolve => { window.releaseRead = resolve; });
+    if (window.readError) return { error: { message: 'Unavailable now' } };
+    return { data: structuredClone(window.results) };
+   } };
+  });
+  await page.addScriptTag({ path: path.resolve('public/js/ac-command-schedules.js') });
+  await page.evaluate(() => { window.manager = window.EcoTrackCommandSchedules.mountManager(document.getElementById('acs-commands'), { roomId: 'r' }); });
+  const menu = page.locator('.acs-menu');
+  const trigger = menu.locator('summary');
+  await trigger.click();
+  await menu.getByRole('button', { name: 'Edit' }).focus();
+  await page.locator('.acs-activity').evaluate(activity => { activity.open = true; });
+  await page.evaluate(() => {
+   window.rowBefore = document.querySelector('.acs-menu');
+   window.activityBefore = document.querySelector('.acs-activity');
+   window.readPending = true;
+   window.manager.setContext({ roomId: 'r' });
+  });
+  assert.equal(await menu.count(), 1, 'A same-room registry refresh keeps the loaded rows while waiting');
+  await page.evaluate(() => {
+   window.results.devices[0].cloud_state.last_seen = 'new heartbeat';
+   window.results.runs = [
+    { node_id: 'n', room_id: 'r', device_name: 'Controller', status: 'sent', scheduled_at: '2026-11-10T16:30:00Z', reason: 'IR transmission acknowledged; physical AC operation is not confirmed' },
+    { node_id: 'n', room_id: 'r', device_name: 'Controller', status: 'failed', scheduled_at: '2026-11-10T16:31:00Z', reason: 'Device rejected command' },
+   ];
+   window.readPending = false;
+   window.releaseRead();
+  });
+  await page.getByText('IR transmitted', { exact: true }).waitFor();
+  assert.match(await page.locator('.acs-activity').innerText(), /11 Nov 2026.*12:30\s*am UTC\+08:00/i);
+  assert.match(await page.locator('.acs-activity').innerText(), /Device rejected command/);
+  assert.doesNotMatch(await page.locator('.acs-activity').innerText(), /physical AC operation is not confirmed/);
+  assert.equal(await page.evaluate(() => document.querySelector('.acs-menu') === window.rowBefore && document.querySelector('.acs-activity') === window.activityBefore), true);
+  assert.equal(await menu.evaluate(element => element.open), true);
+  assert.equal(await menu.getByRole('button', { name: 'Edit' }).evaluate(element => element === document.activeElement), true);
+  const editBox = await menu.getByRole('button', { name: 'Edit' }).boundingBox();
+  const archiveBox = await menu.getByRole('button', { name: 'Archive' }).boundingBox();
+  assert.ok(Math.abs(editBox.y - archiveBox.y) < 1, 'Row actions are laid out side by side');
+  await page.keyboard.press('Escape');
+  assert.equal(await menu.evaluate(element => element.open), false);
+  assert.equal(await trigger.evaluate(element => element === document.activeElement), true);
+  await trigger.click();
+  await page.evaluate(() => { window.results.schedules[0].enabled = false; window.tick(); });
+  await page.waitForFunction(() => !document.querySelector('[data-enabled]').checked);
+  assert.equal(await menu.evaluate(element => element.open), true, 'A changed row preserves its open actions');
+  assert.equal(await page.locator('.acs-activity').evaluate(element => element.open), true);
+  await page.evaluate(() => { window.results.schedules = []; window.tick(); });
+  const empty = page.getByText('No command schedules yet.');
+  await empty.waitFor();
+  await page.evaluate(() => {
+   window.emptyBefore = document.querySelector('.acs-empty');
+   window.readError = true;
+   window.tick();
+  });
+  await page.getByText('Unavailable now', { exact: true }).waitFor();
+  assert.equal(await page.evaluate(() => document.querySelector('.acs-empty') === window.emptyBefore), true);
+  assert.equal(await page.locator('.acs-activity').evaluate(element => element.open), true);
+  await page.evaluate(() => { window.readError = false; window.tick(); });
+  await page.waitForFunction(() => !document.querySelector('.acs-error')?.textContent);
+  assert.equal(await page.evaluate(() => document.querySelector('.acs-empty') === window.emptyBefore), true);
+  await page.close();
+  console.log('PASS stable polling, activity timezone, and row action disclosure');
+ }
  // Regression: a retained full-state temperature remains valid when fan mode does not expose a control.
  {
   const page=await browser.newPage(); await page.setContent('<div id="manager"></div>');
@@ -42,10 +141,10 @@ const {chromium}=require(process.env.ECOTRACK_PLAYWRIGHT || 'playwright');
   });
   await page.addScriptTag({path:path.resolve('public/js/ac-command-schedules.js')});
   await page.evaluate(()=>window.manager=window.EcoTrackCommandSchedules.mountManager(document.getElementById('manager'),{roomId:'r',nodeId:'n'}));
-  await page.getByRole('button',{name:'Add schedule'}).click();
+  await page.getByRole('button',{name:'Add AC action'}).click();
   assert.equal(await page.locator('[data-special="eco"]').count(),1,'server safe metadata should expose known eco');
   assert.equal(await page.getByLabel('Enable schedule').isChecked(),false);
-  await page.getByRole('link',{name:'Review device hours'}).waitFor();
+  await page.getByRole('link',{name:'Review reporting hours'}).waitFor();
   await page.getByText('Turn off',{exact:true}).click(); await page.getByRole('button',{name:'Save schedule'}).click();
   await page.waitForFunction(()=>window.saved.length===1,{timeout:2000});
   assert.equal(await page.evaluate(()=>window.saved[0].intent.state.temp),24);
@@ -132,7 +231,7 @@ const {chromium}=require(process.env.ECOTRACK_PLAYWRIGHT || 'playwright');
   });
   await page.addScriptTag({path:path.resolve('public/js/ac-command-schedules.js')});
   await page.evaluate(()=>window.manager=window.EcoTrackCommandSchedules.mountManager(document.getElementById('manager'),{roomId:'room-1'}));
-  await page.getByRole('button',{name:'Add schedule'}).click();
+  await page.getByRole('button',{name:'Add AC action'}).click();
   assert.equal(await page.locator('[data-special-functions]').evaluate(e=>e.open),false);
   await page.getByText('Turn off',{exact:true}).click(); assert.equal(await page.locator('[data-settings]').isVisible(),false);
   await page.getByText('Turn on',{exact:true}).click();
@@ -143,17 +242,25 @@ const {chromium}=require(process.env.ECOTRACK_PLAYWRIGHT || 'playwright');
   assert.equal(await page.evaluate(()=>window.dispatches.length),0);
   await page.evaluate(()=>window.manager.setContext({roomId:'empty-room'}));
   await page.getByText('Select a room with a controllable AC device.',{exact:false}).waitFor();
-  assert.equal(await page.getByRole('button',{name:'Add schedule'}).isDisabled(),true);
+  assert.equal(await page.getByRole('button',{name:'Add AC action'}).isDisabled(),true);
   console.log(`PASS ${theme} ${width}`);await page.close();
  }
  const page=await browser.newPage();
  const html=fs.readFileSync('public/scheduler.html','utf8');
  const tabMarkup=html.match(/<div class="acs-tabs"[\s\S]*?<p id="schedulerScrollHint"/)[0].replace('<p id="schedulerScrollHint"','<input id="hours-draft" value="draft"><p id="schedulerScrollHint"');
- await page.setContent(tabMarkup+'</p></div><div id="acs-commands" class="acs-panel" hidden></div>');
- await page.evaluate(()=>{window.supabaseClient={rpc:async()=>({data:{devices:[],schedules:[],automation:[],runs:[],health:{}}})};});
+ await page.setContent('<button id="schedulerRefresh">Refresh</button>'+tabMarkup+'</p></div><div id="acs-commands" class="acs-panel" hidden></div>');
+ await page.evaluate(()=>{
+  window.reads=0;
+  window.supabaseClient={rpc:async()=>{window.reads++;return {data:{devices:[],schedules:[],automation:[],runs:[],health:{}}};}};
+ });
  await page.addScriptTag({path:path.resolve('public/js/ac-command-schedules.js')});
- await page.getByRole('tab',{name:'Command schedules'}).click();
- await page.getByRole('tab',{name:'Device hours'}).click();
+ await page.getByRole('tab',{name:'Scheduled AC actions'}).click();
+ await page.locator('#acs-binding').waitFor();
+ await page.evaluate(()=>window.dispatchEvent(new Event('scheduler:devices-updated')));
+ assert.equal(await page.evaluate(()=>window.reads),1,'A same-room registry event reuses the command list');
+ await page.getByRole('button',{name:'Refresh',exact:true}).click();
+ assert.equal(await page.evaluate(()=>window.reads),2,'Manual refresh still reads the current schedules');
+ await page.getByRole('tab',{name:'Controller reporting hours'}).click();
  assert.equal(await page.locator('#hours-draft').inputValue(),'draft');
  console.log('PASS page tab draft preservation'); await page.close();
  }finally{await browser.close();}})().catch(e=>{console.error(e);process.exitCode=1});

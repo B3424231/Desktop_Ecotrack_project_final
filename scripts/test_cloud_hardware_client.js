@@ -7,9 +7,14 @@ class TestDate extends Date { static now() { return now; } }
 // Advance short BLE/polling waits without expiring healthy cloud request deadlines.
 // Long transport timers remain cancellable and are forced only by the timeout case.
 function testSetTimeout(callback, ms) {
- if(ms<=700){now+=ms;queueMicrotask(callback);return;}
+ if(ms<=700){
+  const timer={fixtureTimer:true,cancelled:false};let turns=64;
+  const tick=()=>{if(timer.cancelled)return;if(turns-->0){queueMicrotask(tick);return;}now+=ms;callback();};
+  queueMicrotask(tick);return timer;
+ }
  return setTimeout(callback,ms);
 }
+function testClearTimeout(timer){if(timer?.fixtureTimer)timer.cancelled=true;else clearTimeout(timer);}
 let bluetoothInfo={device_id:'esp32s3-001122334455',cloud_protocol:1,wifi_status:'unconfigured',cloud_status:'unconfigured',firmware_version:'cloud-ir-receiver-1.0',capabilities:{ir_receiver:true,ir_transmitter:false}};
 let hardwareStatus={node_id:'node-real',device_id:bluetoothInfo.device_id,last_seen:new Date(now).toISOString(),capabilities:{ir_receiver:true,ir_transmitter:false},latest_ir:null};
 let rpcError=null, readError=null, responseMode='complete', wireParts=[], provisioned=[], requests=[], disconnected=false, queued=null;
@@ -27,8 +32,13 @@ const writeChar={writeValueWithResponse:async bytes=>{
   hardwareStatus.last_seen=new Date(now).toISOString();
  }
 }};
-let captureReads=0,captureFresh=true,captureUnavailable=false;
-const captureChar={readValue:async()=>{captureReads++;return new DataView(new TextEncoder().encode(JSON.stringify({sequence:captureFresh&&captureReads>1?8:7,raw_count:20,protocol:'DAIKIN64',state:{power:true,temp:22,mode:'cool',fan:'high'}})).buffer);}};
+let captureReads=0,captureFresh=true,captureUnavailable=false, captureFixture=null;
+const captureChar={readValue:async()=>{
+ captureReads++;
+ const capture = captureFixture?.[Math.min(captureReads - 1, captureFixture.length - 1)] ||
+  {sequence:captureFresh&&captureReads>1?8:7,raw_count:20,protocol:'DAIKIN64',state:{power:true,temp:22,mode:'cool',fan:'high'}};
+ return new DataView(new TextEncoder().encode(JSON.stringify(capture)).buffer);
+}};
 const service={getCharacteristic:async id=>{
  if(id.startsWith('b80301f3')&&captureUnavailable)throw Object.assign(new Error('No Characteristics matching UUID found'),{name:'NotFoundError'});
  return id.startsWith('beb5483e')?infoChar:id.startsWith('b80301f3')?captureChar:writeChar;
@@ -61,10 +71,16 @@ const sb={
  }
 };
 const root={CustomEvent:class{constructor(type,options){this.type=type;this.detail=options.detail;}},dispatchEvent:event=>notifications.push(event),supabaseClient:sb,crypto:crypto.webcrypto,navigator:{bluetooth:{requestDevice:async options=>{pickerCalls++;assert.equal(options.filters[0].namePrefix,'EcoTrack-');return device;}}},performance:{now:()=>now},ECOTRACK_CONFIG:{supabaseUrl:'https://test.supabase.co',supabaseKey:'sb_publishable_fixture'},localStorage:{getItem:k=>storage[k]||null,setItem:(k,v)=>storage[k]=v}};
-const context=vm.createContext({window:root,Date:TestDate,TextEncoder,TextDecoder,Uint8Array,atob,console,setTimeout:testSetTimeout,clearTimeout,AbortController});
+const context=vm.createContext({window:root,Date:TestDate,TextEncoder,TextDecoder,Uint8Array,atob,console,setTimeout:testSetTimeout,clearTimeout:testClearTimeout,AbortController});
 vm.runInContext(fs.readFileSync('public/js/hardware-cloud.js','utf8'),context);
 const cloud=root.EcoTrackHardwareCloud;
 async function main(){
+ const modern={...hardwareStatus,firmware_version:'cloud-ir-device-2.11-latched-battery'};
+ assert.equal(cloud.describe({...modern,last_seen:new Date(now-14999).toISOString()}),'online');
+ assert.equal(cloud.describe({...modern,last_seen:new Date(now-15001).toISOString()}),'offline');
+ assert.equal(cloud.describe({...modern,last_seen:new Date(now-15001).toISOString(),sleeping_until:new Date(now+1000).toISOString()}),'sleeping');
+ assert.equal(cloud.describe({...modern,firmware_version:'cloud-ir-receiver-1.0',last_seen:new Date(now-30000).toISOString()}),'online');
+ checkList.push('Current firmware expires after 15 seconds while scheduled sleep and older firmware retain their expected status');
  assert(!storage.ecoTrack_nodes.includes('must-remove'));checkList.push('Legacy passwords and device credentials removed from node cache');
  assert.equal((await cloud.connect()).device_id,bluetoothInfo.device_id);checkList.push('Actual BLE GATT identity is read');
  const beforeIR=requests.length;
@@ -77,6 +93,13 @@ async function main(){
  const nearby=await cloud.learnNearby(bluetoothInfo.device_id);
  assert.equal(nearby.sequence,8);assert.equal(nearby.protocol,'DAIKIN64');assert.equal(nearby.state.temp,22);assert.equal(requests.length,beforeIR);
  checkList.push('Fresh Bluetooth IR metadata is captured before registration without a Supabase request');
+ captureReads=0;
+ captureFixture=[{sequence:8}, {sequence:9,raw_count:230,protocol:'UNKNOWN'}, {sequence:10,raw_count:227,protocol:'TCL112AC'}];
+ assert.equal((await cloud.learnNearby(bluetoothInfo.device_id)).protocol,'TCL112AC','Keep listening when raw-only data arrives before a decoded signal');
+ captureReads=0;
+ captureFixture=[{sequence:10}, {sequence:11,raw_count:227,protocol:'UNKNOWN'}];
+ await assert.rejects(()=>cloud.learnNearby(bluetoothInfo.device_id), /could not be decoded/i);
+ captureFixture=null;
  captureFresh=false;captureReads=0;
  await assert.rejects(()=>cloud.learnNearby(bluetoothInfo.device_id),/No new IR signal/);assert.equal(requests.length,beforeIR);
  await assert.rejects(()=>cloud.learnNearby('other-device'),/Reconnect the selected device/);captureFresh=true;
@@ -128,7 +151,7 @@ async function main(){
  checkList.push('Wrong Bluetooth identity is disconnected and cannot rotate another controller credential');
  const originalChooser=root.navigator.bluetooth.requestDevice;
  root.navigator.bluetooth.requestDevice=async()=>{throw Object.assign(new Error('User cancelled the chooser.'),{name:'NotFoundError'});};
- await assert.rejects(()=>cloud.connect(actualId),error=>error.code==='BLE_DISCONNECTED'&&/No device was selected/.test(error.message));
+ await assert.rejects(()=>cloud.connect(actualId,{forcePicker:true}),error=>error.code==='BLE_DISCONNECTED'&&/No device was selected/.test(error.message));
  root.navigator.bluetooth.requestDevice=originalChooser;await cloud.connect(actualId);
  checkList.push('Cancelled device selection leaves an actionable reconnect error');
  const beforeReusePicker=pickerCalls,beforeReuseConnect=connectCalls,beforeReuseDrop=disconnectCalls,beforeReuseRpcs=requests.length,beforeReuseWrites=provisioned.length;
@@ -182,6 +205,7 @@ async function main(){
  infoChar.readValue=originalRead;
  checkList.push('Zero and nonzero numeric codes are safe; unrelated errors keep their original identity');
  const originalConnect=device.gatt.connect;
+ device.gatt.disconnect();
  device.gatt.connect=async()=>{throw new DOMException('Connection could not be established.','NetworkError');};
  await assert.rejects(()=>cloud.connect(bluetoothInfo.device_id),error=>error.code==='BLE_CONNECTION_FAILED'&&!/startsWith/.test(error.message));
  device.gatt.connect=originalConnect;await cloud.connect(bluetoothInfo.device_id);
@@ -206,7 +230,7 @@ async function main(){
  const loadFreshTransport=authorizedDevices=>{
   let chooserCalls=0;
   const freshRoot={...root,navigator:{bluetooth:{getDevices:async()=>authorizedDevices,requestDevice:async()=>{chooserCalls++;return device;}}}};
-  const freshContext=vm.createContext({window:freshRoot,Date:TestDate,TextEncoder,TextDecoder,Uint8Array,atob,console,setTimeout:testSetTimeout,clearTimeout,AbortController});
+  const freshContext=vm.createContext({window:freshRoot,Date:TestDate,TextEncoder,TextDecoder,Uint8Array,atob,console,setTimeout:testSetTimeout,clearTimeout:testClearTimeout,AbortController});
   vm.runInContext(fs.readFileSync('public/js/hardware-cloud.js','utf8'),freshContext);
   return {transport:freshRoot.EcoTrackHardwareCloud,chooserCalls:()=>chooserCalls};
  };
@@ -259,7 +283,7 @@ async function main(){
  checkList.push('Credential recovery calls the metadata-preserving RPC and retains supported secure BLE provisioning');
  const picker=root.navigator.bluetooth.requestDevice, beforeCancelWrites=provisioned.length, beforeCancelDisconnect=disconnectCalls;
  root.navigator.bluetooth.requestDevice=async()=>{throw Object.assign(new Error('Cancelled'),{name:'NotFoundError'});};
- await assert.rejects(()=>cloud.connect(bluetoothInfo.device_id),/No device was selected/);
+ await assert.rejects(()=>cloud.connect(bluetoothInfo.device_id,{forcePicker:true}),/No device was selected/);
  assert.equal(disconnectCalls,beforeCancelDisconnect);assert.equal(device.gatt.connected,true);
  assert.equal((await cloud.reconnect(bluetoothInfo.device_id)).device_id,bluetoothInfo.device_id);assert.equal(provisioned.length,beforeCancelWrites);
  root.navigator.bluetooth.requestDevice=picker;

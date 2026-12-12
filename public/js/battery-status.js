@@ -1,6 +1,8 @@
 (function (root) {
   'use strict';
-  const displayedReadings = new WeakMap();
+  const displayedReadings = new Map();
+  const stateLabels = { charging: 'Charging', full: 'Fully charged', discharging: 'On battery' };
+  const displayKey = nodeId => 'ecoTrack_battery_display:' + nodeId;
 
   function acceptHeartbeat(next, previous, now = Date.now()) {
     const timestamp = value => typeof value?.last_seen === 'string' ? Date.parse(value.last_seen) : NaN;
@@ -26,33 +28,63 @@
       if (config?.battery_charging === false && (config.battery_charge_state === 'discharging' || config.battery_charge_state === 'full' && percent === 100)) state = config.battery_charge_state;
     }
     return { percent, reported: percent !== null, live, state, charging: state === 'charging',
-      label: { charging: 'Charging', full: 'Fully charged', discharging: 'On battery' }[state] || '' };
+      label: stateLabels[state] || '' };
   }
   function markup(reading) {
     const text = reading.reported ? Math.round(reading.percent) + '%' : 'Not reported';
     const label = text + (reading.label ? ' · ' + reading.label : '');
     const fill = reading.reported ? `<rect x="3" y="8" width="${16 * reading.percent / 100}" height="8" rx=".5" fill="currentColor" stroke="none"/>` : '';
-    const bolt = reading.charging ? '<path data-battery-bolt d="m12 5-4 8h4l-1 6 5-9h-4l1-5Z" fill="currentColor" stroke="var(--eco-surface, #fff)" stroke-width=".7"/>' : '';
-    return `<span class="ecotrack-battery" style="display:inline-flex;align-items:center;gap:.4em;flex-wrap:wrap" aria-label="${label}"><svg viewBox="0 0 24 24" width="22" height="18" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="1" y="6" width="20" height="12" rx="2"/><path d="M23 10v4"/>${fill}${bolt}</svg><span>${label}</span></span>`;
+    const icon = reading.charging
+      ? `<svg viewBox="0 0 24 18" width="22" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" style="color:var(--eco-success,currentColor);flex:none" aria-hidden="true">
+          <rect x="1.2" y="2.5" width="19.3" height="13" rx="2.5"/><path d="M23 7.5v3"/>
+          <path data-battery-bolt d="M3.6 4.8h14.6v8.4H3.6z M12.4 5.4 8.4 9.8h2.8l-.6 2.8 4.1-4.5h-2.9z" fill="currentColor" fill-rule="evenodd" stroke="none"/>
+        </svg>`
+      : `<svg viewBox="0 0 24 24" width="22" height="18" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="1" y="6" width="20" height="12" rx="2"/><path d="M23 10v4"/>${fill}</svg>`;
+    return `<span class="ecotrack-battery" style="display:inline-flex;align-items:center;gap:.4em;flex-wrap:wrap" aria-label="${label}">${icon}<span>${label}</span></span>`;
   }
-  function stabilizeReading(element, device, reading) {
+  function restoreDisplay(nodeId, now) {
+    try {
+      const cached = JSON.parse(root.sessionStorage?.getItem(displayKey(nodeId)) || 'null');
+      if (!cached || !Number.isFinite(cached.seen) || cached.seen > now + 5000 || now - cached.seen > 45000 ||
+          !Number.isInteger(cached.percent) || cached.percent < 0 || cached.percent > 100) return null;
+      const { seen, percent, candidate, matches, crossings } = cached;
+      const state = Object.hasOwn(stateLabels, cached.state) ? cached.state : null;
+      const entry = { seen, candidate, matches, crossings, reading: { percent, state, reported: true, live: true,
+        charging: state === 'charging', label: stateLabels[state] || '' } };
+      displayedReadings.set(nodeId, entry);
+      return entry;
+    } catch (_) { return null; }
+  }
+
+  function rememberDisplay(nodeId, entry) {
+    displayedReadings.set(nodeId, entry);
+    const { seen, candidate, matches, crossings, reading: { percent, state } } = entry;
+    try {
+      root.sessionStorage?.setItem(displayKey(nodeId), JSON.stringify({ seen, percent, state, candidate, matches, crossings }));
+    } catch (_) { /* Keep in-memory smoothing if storage is unavailable. */ }
+  }
+
+  function stabilizeReading(device, reading, now = Date.now()) {
     const hardware = device?.cloud_state || device;
     const nodeId = hardware?.device_id || device?.db_id || hardware?.node_id || device?.node_id;
-    if (!nodeId || !reading.live || !reading.reported) {
-      displayedReadings.delete(element);
-      return reading;
+    if (!nodeId || !reading.live) return reading;
+
+    const previous = displayedReadings.get(nodeId) || restoreDisplay(nodeId, now);
+    if (!reading.reported) {
+      return previous && now - previous.seen <= 45000
+        ? { ...previous.reading, live: false, state: null, charging: false, label: 'Last reading' }
+        : reading;
     }
 
     const seen = Date.parse(hardware.last_seen);
     const percent = Math.round(reading.percent);
-    const previous = displayedReadings.get(element);
-    if (previous?.nodeId === nodeId && seen < previous.seen) return previous.reading;
+    if (previous && seen < previous.seen) return previous.reading;
 
     const current = { ...reading, percent };
-    if (previous?.nodeId !== nodeId || seen - previous.seen > 45000 ||
+    if (!previous || seen - previous.seen > 45000 ||
         previous.reading.state !== reading.state || percent === 0 || percent === 100 ||
         Math.abs(percent - previous.reading.percent) > 4) {
-      displayedReadings.set(element, { nodeId, seen, reading: current, candidate: percent, matches: 0, crossings: 0 });
+      rememberDisplay(nodeId, { seen, reading: current, candidate: percent, matches: 0, crossings: 0 });
       return current;
     }
 
@@ -67,6 +99,7 @@
         previous.reading = current;
         previous.crossings = 0;
       }
+      rememberDisplay(nodeId, previous);
     }
     return previous.reading;
   }
@@ -74,7 +107,7 @@
   function render(element, device, now, { stabilize = false } = {}) {
     if (!element) return;
     const raw = read(device, now);
-    const reading = stabilize ? stabilizeReading(element, device, raw) : raw;
+    const reading = stabilize ? stabilizeReading(device, raw, now) : raw;
     element.innerHTML = markup(reading);
     element.dataset.reported = String(reading.reported);
     element.title = reading.reported ? (reading.live ? 'Battery reported by this device' : 'Last reported battery percentage') : 'No battery percentage reported by this device';

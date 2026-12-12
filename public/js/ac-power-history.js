@@ -117,7 +117,7 @@
       const profile=matches.length===1?matches[0]:null;
       return {id,name:profile?.name||node.name||id,airconId:profile?.aircon_id||profile?.id,nodeIds:aliases,monitoringId:node.monitoring_id};
     }).filter(unit=>unit.id);
-    if(!metadata?.success && !result.length)throw Error('Registered AC devices are unavailable. Refresh after the database reconnects.');
+    if(!metadata?.success && !result.length)throw Error('Registered AC controllers are unavailable. Refresh after the database reconnects.');
     return result;
   }
   async function monitoringRows(unit,date,signal,now){
@@ -133,7 +133,7 @@
       if(page*200>=total){if(rows.size!==total)throw Error('History changed while loading. Refresh to read a complete day.');return [...rows.values()];}
       if(!result.items.length)throw Error('Power history is incomplete. Refresh and retry.');
     }
-    throw Error('This history is too large to load completely. Select a single AC device.');
+    throw Error('This history is too large to load completely. Select a single AC controller.');
   }
   async function records(source,unit,date,signal,now){
     if(source==='monitoring')return monitoringRows(unit,date,signal,now);

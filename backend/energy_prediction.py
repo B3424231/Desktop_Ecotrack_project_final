@@ -1,4 +1,4 @@
-"""One Extra Trees service for explicitly scoped research-estimate forecasts."""
+"""Verified, independently trained models for scoped research-estimate forecasts."""
 import gzip
 import hashlib
 import importlib.metadata
@@ -28,8 +28,14 @@ class PredictionError(Exception):
 
 class EnergyPredictor:
     MODEL_ID = "extra_trees"
+    MODELS = {'extra_trees': 'ExtraTreesRegressor', 'random_forest': 'RandomForestRegressor',
+              'xgboost': 'XGBRegressor'}
 
-    def __init__(self, directory):
+    def __init__(self, directory, model="extra_trees"):
+        if model not in self.MODELS:
+            raise PredictionError("The requested model is not available.", 404, "MODEL_NOT_AVAILABLE")
+        self.MODEL_ID = model
+        self.algorithm = self.MODELS[model]
         self.directory = Path(directory).resolve()
         self._lock = threading.Lock()
         self._bundle = None
@@ -39,13 +45,15 @@ class EnergyPredictor:
 
     def check_model(self, model):
         if model != self.MODEL_ID:
-            raise PredictionError("Only the Extra Trees model is available. Use model='extra_trees'.",
+            raise PredictionError("The requested model does not match this trained model package.",
                                   404, "MODEL_NOT_AVAILABLE")
 
     def _installed_versions(self):
         try:
-            return {name: importlib.metadata.version(name)
-                    for name in ("scikit-learn", "joblib", "numpy", "scipy", "pandas")}
+            names = ["scikit-learn", "joblib", "numpy", "scipy", "pandas"]
+            if self.MODEL_ID == 'xgboost':
+                names.append('xgboost')
+            return {name: importlib.metadata.version(name) for name in names}
         except importlib.metadata.PackageNotFoundError:
             raise PredictionError("A required model library is missing.", 503, "MODEL_UNAVAILABLE") from None
 
@@ -59,7 +67,7 @@ class EnergyPredictor:
                 manifest = json.loads((self.directory / "manifest.json").read_text(encoding="utf-8"))
                 model_features = CONTROLS if manifest.get("input_scope") == "controls_only" else FEATURES
                 if (manifest["model"] != self.MODEL_ID or manifest["features"] != model_features
-                        or manifest.get("algorithm") != "ExtraTreesRegressor"
+                        or manifest.get("algorithm") != self.algorithm
                         or manifest.get("input_scope") != "controls_only"
                         or not isinstance(manifest.get("timestamp_role"), str)
                         or not manifest["timestamp_role"].strip()
@@ -78,7 +86,7 @@ class EnergyPredictor:
                         raise ValueError("Artifact checksum mismatch")
                 bundle = joblib.load(self.directory / "model.joblib")
                 if (bundle["features"] != model_features or list(bundle["model"].feature_names_in_) != model_features
-                        or type(bundle["model"].named_steps.get("regressor")).__name__ != "ExtraTreesRegressor"
+                        or type(bundle["model"].named_steps.get("regressor")).__name__ != self.algorithm
                         or bundle["physical_accuracy_validated"] is not False
                         or bundle["training_data_type"] != "research_informed_estimates"
                         or bundle["versions"] != manifest["versions"]):
@@ -90,13 +98,13 @@ class EnergyPredictor:
             except PredictionError:
                 raise
             except (OSError, ValueError, TypeError, KeyError, EOFError, AttributeError):
-                raise PredictionError("The Extra Trees model package is missing or failed integrity checks.",
+                raise PredictionError("The selected model package is missing or failed integrity checks.",
                                       503, "MODEL_UNAVAILABLE") from None
             self._manifest, self._support, self._bundle = manifest, support, bundle
 
     def _base(self):
         self._load()
-        return {"model": self.MODEL_ID, "algorithm": "ExtraTreesRegressor",
+        return {"model": self.MODEL_ID, "algorithm": self.algorithm,
                 "reference_model": self._manifest["reference_model"],
                 "output_unit": "kWh", "horizon_hours": 1,
                 "training_data_type": "research_informed_estimates",

@@ -18,14 +18,23 @@ const fixtureScript = `(() => {
   Object.defineProperty(node,'name',{get(){if(window.fixtureInitialFailure)throw new Error('Isolated initial row render failure');return '${transportId}';}});
   const listeners = new Map();
   const on = (name, callback) => {if(!listeners.has(name))listeners.set(name,[]);listeners.get(name).push(callback);};
-  const emit = name => (listeners.get(name)||[]).forEach(callback=>callback({}));
-  window.fixtureDevice = {node,aircon,profiles:[aircon],emit,networkWrites:0};
+  const emit = (name,payload={}) => (listeners.get(name)||[]).forEach(callback=>callback(payload));
+  window.fixtureDevice = {node,aircon,profiles:[aircon],emit,networkWrites:0,pingUpdates:[],syncState:{status:"idle"}};
   window.EcoTrackAirconState = {remoteObservation:()=>({}),selectSettings:()=>({state:null,source:'unknown'})};
   window.EcoTrackAirconSystem = {
-    NodeService:{getNodes:()=>[node],getNode:id=>[node.node_id,node.db_id].includes(id)?node:null},
+    NodeService:{getNodes:()=>window.fixtureDevice.nodes || [node],getNode:id=>[node.node_id,node.db_id].includes(id)?node:null,
+      updateDevicePingStatus:(id,result)=>window.fixtureDevice.pingUpdates.push(result),
+      deleteDevice:async(id,options)=>{window.fixtureDevice.deleteOptions=options;return new Promise((resolve,reject)=>{window.fixtureDevice.rejectDelete=reject;});}},
+
     AirconProfileManager:{getAll:()=>window.fixtureDevice.profiles,getById:id=>id===aircon.id?aircon:null},
-    CentralLogService:{log:()=>{throw new Error('Unexpected fixture command/log write');}},
-    AirconEvents:{on},ProtocolAdapter:{},CapabilityEngine:{},syncWithDatabase:async()=>{}
+    CentralLogService:{log:()=>{}},
+    AirconEvents:{on},ProtocolAdapter:{},CapabilityEngine:{},
+    getRegistrySyncState:()=>window.fixtureDevice.syncState,
+    syncWithDatabase:async()=>{
+      if(window.fixtureDevice.syncThrow)throw new Error('Fixture service unavailable');
+      window.fixtureDevice.syncState=window.fixtureDevice.syncError?{status:'error',message:'Fixture unavailable'}:{status:'ready',updatedAt:Date.now()};
+      emit('registry:sync-state',window.fixtureDevice.syncState);
+    }
   };
 })();`;
 
@@ -151,27 +160,123 @@ const fixtureScript = `(() => {
       await page.keyboard.press('Escape');await page.locator('#viewNodeModal').waitFor({state:'hidden'});
       await page.evaluate(()=>{window.supabaseClient={from(){return {select(){return this;},order(){return this;},then(resolve,reject){return Promise.resolve({data:[],error:null}).then(resolve,reject);}};}};});
       await page.locator('#openAddNodeBtn').click();await page.locator('#nodeModal').waitFor({state:'visible'});
-      const manualButton=page.getByRole('button',{name:'Enter AC Device ID',exact:true});
-      assert.equal(await manualButton.getAttribute('type'),'button');assert.equal(await manualButton.getAttribute('aria-expanded'),'false');
-      await manualButton.focus();await manualButton.press('Enter');await page.locator('#manualNodeContainer').waitFor({state:'visible'});
-      assert.equal(await manualButton.getAttribute('aria-expanded'),'true');assert(await page.locator('#manualNodeInput').evaluate(input=>document.activeElement===input));
-      await page.locator('#manualNodeInput').fill(transportId);
-      const manualShape=await manualButton.evaluate(button=>({height:button.getBoundingClientRect().height,border:parseFloat(getComputedStyle(button).borderTopWidth),right:button.getBoundingClientRect().right}));assert(manualShape.height>=38);assert(manualShape.border>=1);assert(manualShape.right<=width);
-      await page.screenshot({path:path.join(out,`manual-device-id-${width}-${theme}.png`),fullPage:true});
-      await manualButton.click();await page.locator('#manualNodeContainer').waitFor({state:'hidden'});assert.equal(await manualButton.getAttribute('aria-expanded'),'false');
-      await page.locator('#closeNodeModalBtn').click();await page.locator('#nodeModal').waitFor({state:'hidden'});
+      await page.locator('#scanBleBtn').waitFor({state:'visible'});
+      assert.equal(await page.locator('#scanBleBtn').getAttribute('type'),'button');
+      assert(await page.locator('#nodeNextStepBtn').isDisabled(),'Registration cannot advance without a Bluetooth identity');
+      await page.screenshot({path:path.join(out,'registration-step-one-'+width+'-'+theme+'.png'),fullPage:true});
+      assert.equal(await page.locator('#nodeContextMenu').isVisible(),false,'Context menu closes before registration opens');
+      if(width===1460 && theme==='dark'){
+        await page.evaluate(()=>{EcoTrackHardwareCloud.connect=()=>new Promise(resolve=>fixtureDevice.resolveBluetooth=resolve);});
+        await page.locator('#scanBleBtn').click();
+        assert(await page.locator('#scanBleBtn').isDisabled());
+        await page.locator('#closeNodeModalBtn').click();await page.locator('#nodeModal').waitFor({state:'hidden'});
+        await page.evaluate(()=>fixtureDevice.resolveBluetooth({device_id:'late-fixture',wifi_status:'unconfigured'}));
+        await page.waitForFunction(()=>!document.getElementById('scanBleBtn').disabled);
+        assert.equal(await page.locator('#nodeFormId').inputValue(),'','Late Bluetooth replies cannot bind a closed registration form');
+      } else {
+        await page.locator('#closeNodeModalBtn').click();await page.locator('#nodeModal').waitFor({state:'hidden'});
+      }
+    }
+    if(width===1460 && theme==='dark' && !initialFailure) {
+      await page.locator('#nodeSearch').fill('no matching device');
+      await page.locator('#registryEmptyAction').waitFor();
+      assert((await page.locator('#nodeTableBody').innerText()).includes('No matching devices'));
+      assert.equal(await page.locator('#nodeKpiTotal').innerText(),'1','Filtering does not change fleet totals');
+      await page.locator('#registryEmptyAction').click();
+      await page.locator('#nodeSearch').fill('Fixture network'); assert.equal(await row.count(),1);
+      await page.locator('#nodeSearch').fill('');
+      await page.evaluate(()=>{fixtureDevice.node.status='Sleeping';fixtureDevice.emit('hardware:updated');});
+      await page.waitForFunction(()=>document.getElementById('nodeKpiOther').textContent==='1 sleeping · 0 unknown');
+      assert.equal(await page.locator('#nodeKpiOffline').innerText(),'0');
+      await page.locator('#nodeStatusFilter').selectOption('offline');await page.locator('#registryEmptyAction').waitFor();
+      await page.locator('#nodeStatusFilter').selectOption('sleeping');assert.equal(await row.count(),1);
+      await page.locator('#nodeStatusFilter').selectOption('all');
+      await page.evaluate(()=>{
+        fixtureDevice.node.status='Connected';
+        fixtureDevice.node.wifi_ssid='<img src=x onerror="window.fixtureInjected=true">';
+        fixtureDevice.aircon.name='<b>AC literal</b>';
+        fixtureDevice.node.rssi=null;fixtureDevice.node.last_seen='invalid';
+        fixtureDevice.emit('hardware:updated');
+      });
+      await page.waitForFunction(()=>document.querySelector('#nodeTableBody').textContent.includes('AC literal'));
+      assert.equal(await row.locator('img,b').count(),0,'Device metadata stays plain text');
+      assert.equal(await page.evaluate(()=>!!window.fixtureInjected),false);
+      assert((await row.innerText()).includes('No heartbeat recorded'));
+      assert((await row.innerText()).includes('No signal reading'));
+      await page.evaluate(()=>{
+        const original=fixtureDevice.node;fixtureDevice.nodes=Array.from({length:21},(_,i)=>({...original,node_id:'fixture-'+i,name:'Device '+i}));
+        fixtureDevice.emit('hardware:updated');
+      });
+      await page.waitForFunction(()=>document.querySelectorAll('#nodeTableBody tr[data-id]').length===20);
+      await page.locator('#nodeNextBtn').click();assert.equal(await page.locator('#nodeTableBody tr[data-id]').count(),1);
+      await page.locator('#nodeSearch').fill('Device 20');
+      assert.equal(await page.locator('#nodePaginationPages').innerText(),'Page 1 of 1');
+      await page.locator('#nodeSearch').fill('');
+      await page.evaluate(()=>{fixtureDevice.nodes=null;fixtureDevice.node.wifi_ssid='Fixture network';fixtureDevice.aircon.name='Fixture AC';fixtureDevice.node.rssi=-62;fixtureDevice.node.last_seen=new Date().toISOString();fixtureDevice.emit('hardware:updated');});
+      await row.waitFor();
+      // Buttons, dialogs and keyboard access use the actual page controller.
+      await row.locator('[data-action="details"]').click();await page.locator('#viewNodeModal').waitFor({state:'visible'});
+      assert(await page.evaluate(()=>document.querySelector('#viewNodeModal').contains(document.activeElement)));
+      await page.locator('#viewModalEditBtn').focus();await page.keyboard.press('Tab');
+      assert(await page.evaluate(()=>document.querySelector('#viewNodeModal').contains(document.activeElement)));
+      await page.keyboard.press('Escape');await page.locator('#viewNodeModal').waitFor({state:'hidden'});
+      assert.equal(await page.evaluate(()=>document.activeElement.dataset.action),'details');
+      await row.locator('.registry-more').click();await page.locator('#contextMenuDeleteBtn').click();
+      await page.locator('#deleteNodeModal').waitFor({state:'visible'});
+      await page.screenshot({path:path.join(out,'delete-dialog.png'),fullPage:true});
+      await page.locator('#confirmDeleteNodeBtn').click();
+      assert(await page.locator('#cancelDeleteNodeBtn').isDisabled());
+      await page.keyboard.press('Escape');assert(await page.locator('#deleteNodeModal').isVisible());
+      await page.evaluate(()=>fixtureDevice.rejectDelete(new Error('Fixture unlink denied')));
+      await page.locator('#deleteNodeError').waitFor({state:'visible'});
+      assert.equal(await page.locator('#deleteNodeError').innerText(),'Fixture unlink denied');
+      assert.equal(await page.evaluate(()=>fixtureDevice.deleteOptions.preserveLinked),true);
+      await page.locator('#cancelDeleteNodeBtn').click();
+      await page.evaluate(()=>{
+        window.EcoTrackHardwareCloud.ping=()=>{fixtureDevice.pingCalls=(fixtureDevice.pingCalls||0)+1;return new Promise((resolve,reject)=>{fixtureDevice.resolvePing=resolve;fixtureDevice.rejectPing=reject;});};
+      });
+      await row.locator('.ping-btn').click();await page.locator('#pingDeviceModal').waitFor({state:'visible'});
+      assert(await page.locator('#retestPingBtn').isDisabled());
+      await page.evaluate(()=>fixtureDevice.rejectPing(Object.assign(new Error('Cloud unavailable'),{code:'CLOUD_TIMEOUT'})));
+      await page.waitForFunction(()=>!document.getElementById('retestPingBtn').disabled);
+      assert.equal(await page.evaluate(()=>fixtureDevice.pingUpdates.length),0,'Cloud failure cannot mark hardware offline');
+      assert.equal(await page.locator('#pingMetricLatency').innerText(),'Unavailable');
+      await page.screenshot({path:path.join(out,'ping-dialog-error.png'),fullPage:true});
+      await page.evaluate(()=>Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async()=>{throw Error('Clipboard unavailable');}}}));
+      await page.locator('#copyPingDetailsBtn').click();
+      await page.waitForFunction(()=>document.getElementById('copyPingLabel').textContent.includes('Copy failed'));
+      await page.locator('#retestPingBtn').click();
+      await page.evaluate(()=>fixtureDevice.resolvePing({round_trip_ms:51,rssi:-63,success:true}));
+      await page.waitForFunction(()=>document.getElementById('pingMetricPackets').textContent==='Received');
+      assert.equal(await page.evaluate(()=>fixtureDevice.pingUpdates.length),1);
+      await page.screenshot({path:path.join(out,'ping-dialog-success.png'),fullPage:true});
+      await page.keyboard.press('Escape');await page.locator('#pingDeviceModal').waitFor({state:'hidden'});
+      await page.evaluate(()=>{fixtureDevice.syncError=true;});
+      await page.locator('#nodeRefreshBtn').click();
+      await page.locator('#nodeRetryBtn').waitFor({state:'visible'});
+      assert.equal(await row.count(),1,'Refresh failure retains displayed records');
+      await page.evaluate(()=>{fixtureDevice.syncError=false;});
+      await page.locator('#nodeRetryBtn').click();await page.locator('#nodeRetryBtn').waitFor({state:'hidden'});
+      await page.locator('.eco-toast').evaluateAll(elements=>elements.forEach(el=>el.remove()));
+      await page.evaluate(()=>{fixtureDevice.syncThrow=true;});
+      await page.locator('#nodeRefreshBtn').click();
+      await page.waitForFunction(()=>document.getElementById('nodeRegistryMessage').textContent.includes('Fixture service unavailable'));
+      assert(await page.locator('#nodeRetryBtn').isVisible(),'Unexpected service failures retain their retry action');
+      await page.evaluate(()=>{fixtureDevice.syncThrow=false;});
+      await page.locator('#nodeRetryBtn').click();await page.locator('#nodeRetryBtn').waitFor({state:'hidden'});
+      await page.screenshot({path:path.join(out,'rebuilt-directory.png'),fullPage:true});
     }
     await page.evaluate(()=>window.fixtureDevice.emit('hardware:updated'));
     await page.waitForFunction(()=>document.querySelectorAll('#nodeTableBody tr[data-id]').length===1);
     await page.waitForTimeout(250);
     assert.equal(await row.count(),1);
     await page.evaluate(()=>{window.fixtureDevice.node.status=null;window.fixtureDevice.emit('hardware:updated');});
-    await page.waitForFunction(()=>document.getElementById('nodeKpiOffline')?.textContent==='1');
+    await page.waitForFunction(()=>document.getElementById('nodeKpiOther')?.textContent==='0 sleeping · 1 unknown');
     assert.equal(await row.count(),1,'Null status cannot return the populated table to skeletons');
     assert.equal(await page.locator('#nodeKpiConnected').innerText(),'0');
     assert.equal(await page.locator('#nodeTableBody .eco-skeleton').count(),0);
     assert.deepEqual(errors,[]);assert.deepEqual(writes,[]);
-    results.push({width,height,theme,initial_failure_recovered:initialFailure,status:'PASS',rows:1,kpi:1,context_details:'PASS',canonical_identifier:'PASS',raw_fallback_for_ambiguous_links:'PASS',brand_keyboard_custom_entry:initialFailure?'NOT RUN':'PASS',readable_device_states:initialFailure?'NOT RUN':'PASS',manual_device_id_button:initialFailure?'NOT RUN':'PASS',missing_battery_or_reported_zero:'PASS',null_status:'PASS',hardware_model_hidden:true,raw_transport_id_preserved:true,runtime_errors:errors,network_writes:writes.length});
+    results.push({width,height,theme,initial_failure_recovered:initialFailure,status:'PASS',rows:1,kpi:1,context_details:'PASS',canonical_identifier:'PASS',raw_fallback_for_ambiguous_links:'PASS',brand_keyboard_custom_entry:initialFailure?'NOT RUN':'PASS',readable_device_states:initialFailure?'NOT RUN':'PASS',bluetooth_registration_entry:initialFailure?'NOT RUN':'PASS',missing_battery_or_reported_zero:'PASS',null_status:'PASS',hardware_model_hidden:true,raw_transport_id_preserved:true,runtime_errors:errors,network_writes:writes.length});
     await context.close();
   }
   fs.writeFileSync(path.join(out,'results.json'),JSON.stringify({status:'PASS',real_accounts_created:0,cloud_or_database_writes:0,checks:results},null,2));

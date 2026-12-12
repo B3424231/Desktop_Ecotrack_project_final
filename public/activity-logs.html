@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <script src="./js/account-storage.js"></script>
+  <script src="./js/app-mode.js?v=8"></script>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Activity Logs | EcoTrack</title>
+  <script src="./vendor/tailwindcss.js"></script>
+  <script>tailwind.config = { darkMode: 'class' };</script>
+  <link rel="stylesheet" href="./styles.css?v=70">
+  <script src="./js/supabase.umd.js"></script>
+  <script src="./js/supabase-client.js"></script>
+  <script src="./js/sidebar.js?v=2"></script>
+  <script src="./js/sidebar-loader.js?v=33"></script>
+  <script src="./js/global-notifications.js" defer></script>
+  <script src="./js/activity-logs.js?v=2" defer></script>
+</head>
+<body class="app-shell bg-gray-50 dark:bg-[#0a0f1d] text-slate-800 dark:text-slate-100">
+  <div class="flex h-screen">
+    <main class="min-w-0 flex-1 overflow-y-auto p-4 sm:p-8">
+      <h1 class="text-2xl font-bold">Activity Logs</h1>
+      <div data-activity-logs="auto"></div>
+    </main>
+  </div>
+</body>
+</html>

@@ -3,6 +3,7 @@
 
 <head>
   <script src="./js/device-labels.js?v=1"></script>
+  <script src="./js/account-storage.js"></script>
   <script src="./js/app-mode.js?v=8"></script>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -28,14 +29,14 @@
   <link rel="stylesheet" href="./styles.css?v=70">
   <script src="./js/supabase.umd.js"></script>
   <script src="./js/supabase-client.js"></script>
-  <script src="./js/hardware-cloud.js?v=13"></script>
+  <script src="./js/hardware-cloud.js?v=14"></script>
   <script src="./js/sidebar.js"></script>
   <script src="./js/sidebar-loader.js?v=33"></script>
   <script src="./js/icons.js"></script>
   <script src="./js/eco-network.js"></script>
   <script src="./js/eco-data-bus.js"></script>
   <script src="./js/skeletons.js"></script>
-  <script src="./js/aircon-system.js?v=27"></script>
+  <script src="./js/aircon-system.js?v=29"></script>
   <script src="./js/shared.js"></script>
   <script src="./js/global-notifications.js?v=2"></script>
   <style>
@@ -247,7 +248,7 @@
           </select>
 
           <select id="nodeFilterSelect" class="px-3 py-2 rounded-xl bg-black/20 border border-white/10 text-xs text-gray-300 focus:outline-none focus:border-cyan-400">
-            <option value="all">All AC Controller Devices</option>
+            <option value="all">All AC Controllers</option>
           </select>
 
           <select id="stateFilterSelect" class="px-3 py-2 rounded-xl bg-black/20 border border-white/10 text-xs text-gray-300 focus:outline-none focus:border-cyan-400">
@@ -271,7 +272,7 @@
                 <th scope="col" class="py-3.5 px-4">Device ID</th>
                 <th scope="col" class="py-3.5 px-4">Name & Location</th>
                 <th scope="col" class="py-3.5 px-4">Brand & Model</th>
-                <th scope="col" class="py-3.5 px-4">AC Controller Device</th>
+                <th scope="col" class="py-3.5 px-4">AC Controller</th>
                 <th scope="col" class="py-3.5 px-4">Commanded State</th>
                 <th scope="col" class="py-3.5 px-4">Mode / Setpoint</th>
                 <th scope="col" class="py-3.5 px-4">Fan</th>
@@ -402,7 +403,7 @@
                 class="w-full px-3.5 py-2.5 rounded-xl bg-white dark:bg-black/40 border border-slate-300 dark:border-white/15 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-teal-500 transition-colors cursor-pointer shadow-2xs">
                 <!-- Dynamically populated from unassigned nodes -->
               </select>
-              <p id="nodeAvailabilityHint" class="text-[10px] text-teal-600 dark:text-teal-400 mt-1 font-medium">Showing unassigned AC controller devices only.</p>
+              <p id="nodeAvailabilityHint" class="text-[10px] text-teal-600 dark:text-teal-400 mt-1 font-medium">Showing unassigned AC controllers only.</p>
             </div>
           </div>
 
@@ -648,7 +649,7 @@
         const hintEl = document.getElementById('nodeAvailabilityHint');
 
         if (availableNodes.length === 0) {
-          inputNodeSelect.innerHTML = '<option value="" disabled selected>— No unassigned AC controller devices available —</option>';
+          inputNodeSelect.innerHTML = '<option value="" disabled selected>— No unassigned AC controllers available —</option>';
           inputNodeSelect.classList.add('border-amber-500/50');
           if (hintEl) {
             hintEl.innerHTML = '<span class="text-amber-500 dark:text-amber-400 font-bold flex items-center gap-1"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.5"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg> All controller devices are currently assigned. Release or register a controller in Node Management.</span>';
@@ -658,10 +659,10 @@
 
         inputNodeSelect.classList.remove('border-amber-500/50');
         if (hintEl) {
-          hintEl.innerHTML = '<span class="text-teal-600 dark:text-teal-400 font-medium">Showing unassigned AC controller devices only.</span>';
+          hintEl.innerHTML = '<span class="text-teal-600 dark:text-teal-400 font-medium">Showing unassigned AC controllers only.</span>';
         }
 
-        inputNodeSelect.innerHTML = '<option value="" disabled ' + (!selectedNodeId ? 'selected' : '') + '>Select an unassigned AC controller device...</option>';
+        inputNodeSelect.innerHTML = '<option value="" disabled ' + (!selectedNodeId ? 'selected' : '') + '>Select an unassigned AC controller...</option>';
 
         availableNodes.forEach(n => {
           const isSelected = selectedNodeId && (
@@ -695,7 +696,7 @@
         });
 
         // Populate Node filter for table (shows all controller devices)
-        nodeFilter.innerHTML = '<option value="all">All AC Controller Devices</option>';
+        nodeFilter.innerHTML = '<option value="all">All AC Controllers</option>';
         nodes.forEach(n => {
           nodeFilter.innerHTML += `<option value="${n.node_id}">${n.node_id} (${n.name})</option>`;
         });

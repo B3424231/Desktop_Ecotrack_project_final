@@ -9,26 +9,21 @@
     const username = typeof profile.username === 'string' ? profile.username.trim() : '';
     const email = typeof profile.email === 'string' ? profile.email.trim().toLowerCase() : '';
     const password = typeof profile.password === 'string' ? profile.password : '';
+    const workspaceName = typeof profile.workspaceName === 'string' ? profile.workspaceName.trim() : '';
+    const inviteCode = typeof profile.inviteCode === 'string' ? profile.inviteCode.trim().toLowerCase() : '';
     if (username.length < 3 || username.length > 120) throw registrationError('Username must be between 3 and 120 characters.', 'INVALID_PROFILE');
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) throw registrationError('Enter a valid email address.', 'INVALID_PROFILE');
     if (password.length < 8 || password.length > 1024) throw registrationError('Password must be between 8 and 1024 characters.', 'INVALID_PROFILE');
-    // User-supplied roles, IDs and active flags never reach the provisioning service.
-    return { username, email, password };
+    if (inviteCode ? workspaceName || !/^[a-f0-9]{64}$/.test(inviteCode) : workspaceName.length < 2 || workspaceName.length > 120) {
+      throw registrationError('Enter a workspace name or a valid invitation code.', 'INVALID_WORKSPACE');
+    }
+    return { username, email, password, ...(inviteCode ? { inviteCode } : { workspaceName }) };
   }
 
-  async function verifiedAdministrator(client) {
-    if (!client?.auth || typeof client.rpc !== 'function') return null;
-    const sessionResult = await client.auth.getSession();
-    const session = sessionResult?.data?.session;
-    if (sessionResult?.error || !session?.access_token || !session?.refresh_token || !session?.user?.id) return null;
-    const identity = await client.auth.getUser();
-    if (identity?.error || identity?.data?.user?.id !== session.user.id) return null;
-    const allowed = await client.rpc('ecotrack_is_admin');
-    if (allowed?.error || allowed?.data !== true) return null;
-    const result = await client.rpc('ecotrack_my_profile');
-    const profile = result?.data;
-    if (result?.error || !profile?.id || profile.userType !== 'admin' || profile.authUserId !== session.user.id || profile.is_active === false || profile.isArchived === true) return null;
-    return { session, profile };
+  async function administratorProfile(client) {
+    const result = await client.rpc('ecotrack_workspace_profile');
+    if (['PGRST202', '42883'].includes(result?.error?.code)) return client.rpc('ecotrack_my_profile');
+    return result;
   }
 
   function confirmedReceipt(data) {
@@ -36,7 +31,10 @@
       || typeof data?.authUserId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(data.authUserId)) {
       throw registrationError('Account creation could not be confirmed. Check the account before trying again.', 'UNCONFIRMED');
     }
-    return { adminId: data.adminId, authUserId: data.authUserId };
+    if (data.verificationRequired !== true || typeof data.emailSent !== 'boolean') {
+      throw registrationError('Email verification is unavailable. Update the registration service before creating another account.', 'VERIFICATION_UNAVAILABLE');
+    }
+    return { adminId: data.adminId, authUserId: data.authUserId, verificationRequired: true, emailSent: data.emailSent };
   }
 
   async function serviceError(error, data) {
@@ -57,7 +55,7 @@
   async function provisionAdministrator(client, input) {
     const profile = normalizeProfile(input);
     if (typeof client?.functions?.invoke !== 'function') throw registrationError('Administrator registration is unavailable. Reload and try again.', 'UNAVAILABLE');
-    const { data, error } = await client.functions.invoke('provision-admin', { body: { profile }, timeout: 20000 });
+    const { data, error } = await client.functions.invoke('provision-admin', { body: { action: 'register-workspace', registration: profile }, timeout: 20000 });
     if (error || data?.error || data?.success === false) throw registrationError(await serviceError(error, data), 'PROVISIONING_FAILED');
     return confirmedReceipt(data);
   }
@@ -72,7 +70,17 @@
     return provisionAdministrator(client, profile);
   }
 
-  const api = { normalizeProfile, verifiedAdministrator, confirmedReceipt, provisionAdministrator, registerAdministrator };
+  async function verifyRegistrationEmail(client, email, code) {
+    const action = code ? 'verify' : 'resend';
+    const { data, error } = await client.functions.invoke('provision-admin', {
+      body: { action, profile: { email: email.trim().toLowerCase() }, ...(code ? { code } : {}) }, timeout: 20000
+    });
+    if (error || (code ? data?.verified !== true : data?.accepted !== true)) {
+      throw registrationError(await serviceError(error, data), 'VERIFICATION_FAILED');
+    }
+  }
+
+  const api = { normalizeProfile, administratorProfile, confirmedReceipt, provisionAdministrator, registerAdministrator, verifyRegistrationEmail };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.EcoTrackAdminRegistration = api;
 })(typeof globalThis === 'object' ? globalThis : this);

@@ -27,10 +27,10 @@ test('explicit monitoring assignment resolves its linked saved profile only',()=
 test('names retain their friendly presentation while identifier data remains unchanged',()=>{
   const profiles=Object.freeze([Object.freeze({device_id:canonical,node_id:raw,controller_node_id:node.db_id})]);
   const before=JSON.stringify({node,profiles});
-  assert.equal(identifier(node,profiles),canonical);assert.equal(friendly(raw),'AC device 04A7AC');assert.equal(friendly(node.name),'AcController1');
-  assert.equal(friendly('AC Sensor 04A7AC'),'AC device 04A7AC');
-  assert.equal(friendly('AC Sensor Device 1'),'AC device 1');
-  assert.equal(friendly('Room Sensors'),'Room AC devices');
+  assert.equal(identifier(node,profiles),canonical);assert.equal(friendly(raw),'AC controller 04A7AC');assert.equal(friendly(node.name),'AcController1');
+  assert.equal(friendly('AC Sensor 04A7AC'),'AC controller 04A7AC');
+  assert.equal(friendly('AC Sensor Device 1'),'AC controller 1');
+  assert.equal(friendly('Room Sensors'),'Room AC controllers');
   assert.equal(JSON.stringify({node,profiles}),before);
 });
 
@@ -43,9 +43,13 @@ test('detail battery display distinguishes an absent reading from a reported zer
   details.window.EcoTrackControllerDetails.render({cloud_state:{battery_percent:67}});assert.equal(get('viewBattery').textContent,'67%');
 });
 
-test('modified page inline scripts remain valid JavaScript',()=>{
+test('modified page scripts remain valid JavaScript',()=>{
   for(const filename of ['nodes.html','ir-library.html']){
     const html=fs.readFileSync(path.join(__dirname,'../public',filename),'utf8');
     for(const match of html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi))new vm.Script(match[1],{filename});
+    if(filename==='ir-library.html'){
+      assert(html.includes('js/protocol-studio.js'),'Studio external controller is loaded');
+      new vm.Script(fs.readFileSync(path.join(__dirname,'../public/js/protocol-studio.js'),'utf8'),{filename:'protocol-studio.js'});
+    }
   }
 });

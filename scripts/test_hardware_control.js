@@ -6,7 +6,8 @@ global.window = { localStorage:global.localStorage,crypto:crypto.webcrypto,perfo
 require('../public/js/aircon-system.js');
 const {NodeService,AirconProfileManager,CommandManager,ProtocolAdapter}=window.EcoTrackAirconSystem;
 async function main(){
- await NodeService.saveNode({node_id:'node-test',db_id:'db-node',name:'node-test',status:'Connected'});
+ const heartbeat=new Date().toISOString();
+ await NodeService.saveNode({node_id:'node-test',db_id:'db-node',name:'node-test',status:'Connected',last_seen:heartbeat,cloud_state:{node_id:'db-node',last_seen:heartbeat}});
  localStorage.setItem('ecoTrack_aircons', JSON.stringify([{device_id:'AC-HARDWARE',name:'Hardware fixture',node_id:'node-test',brand:'Daikin',protocol_name:'DAIKIN2',protocol:'DAIKIN2',status:'online',state:{power:true,temperature:24,mode:'cool',fan:'auto',swing:true},capabilities:{power:true,temperature:true,sleep:true,modes:['cool','dry','fan','auto'],fans:['auto','high'],temperature_min:18,temperature_max:32}}]));
  const writes=[]; let cloudError=null, missingAircon=false, command=null, capture='frame';
  const hardware={node_id:'db-node',device_id:'esp32s3-001122334455',last_seen:new Date().toISOString(),capabilities:{ir_receiver:true,ir_transmitter:true},latest_ir:{sequence:2,raw_data:'3500,1750,450,1300',protocol:'DAIKIN2',hex:'0x1234'}};
@@ -46,7 +47,11 @@ async function main(){
  capture='frame';response=await ProtocolAdapter.sniffProtocol('node-test');assert.equal(response.source,'supabase');assert.equal(response.protocol,'DAIKIN2');assert(response.raw_data);
  response=await ProtocolAdapter.detectRemoteBrand('node-test');assert.equal(response.brand,null);assert.equal(response.protocol,'DAIKIN2');assert.equal(response.ambiguous,true);
  response=await ProtocolAdapter.getLatestLearned('node-test');assert.equal(response.sequence,2);assert.equal(response.source,'supabase');
- await NodeService.editDevice('node-test',{name:'Renamed controller'});assert.equal(NodeService.getNode('node-test').last_seen,null,'Metadata edit is not a hardware heartbeat');
+ await NodeService.editDevice('node-test',{name:'Renamed controller'});assert.equal(NodeService.getNode('node-test').last_seen,heartbeat,'Metadata edits must preserve the existing heartbeat without refreshing it');
+ const cachedNodes=localStorage.getItem('ecoTrack_nodes'),staleNodes=JSON.parse(cachedNodes);
+ staleNodes[0].cloud_state.last_seen=new Date(Date.now()-60000).toISOString();localStorage.setItem('ecoTrack_nodes',JSON.stringify(staleNodes));
+ const priorCommand=command.id;response=await send();assert.equal(response.code,'NODE_OFFLINE');assert.equal(command.id,priorCommand,'Stale connectivity cannot enqueue an AC command');
+ localStorage.setItem('ecoTrack_nodes',cachedNodes);
  console.log('Hardware control passed: cloud-only full-state mode/fan/temp/power, receiver-only rejection, failures preserve state, no fabricated measurements, and actual cloud IR captures.');
 }
 main().catch(error=>{console.error(error);process.exitCode=1;});

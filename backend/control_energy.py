@@ -8,6 +8,9 @@ from backend.sensor_energy import selected_spans
 
 HISTORY_SECONDS = 60
 MAX_CADENCE_SECONDS = 60
+INTERVAL_PAGE_SIZE = 72
+# Keep short histories at the controller cadence. Longer plots use the chart's time buckets.
+MAX_NATIVE_CHART_INTERVALS = 1200
 SOURCE = 'recorded_ac_control_settings'
 ALIASES = {'temp':'setpoint_c', 'temperature':'setpoint_c', 'fan':'fan_command',
            'mode':'operating_mode', 'swing_vertical':'swing', 'swing_horizontal':'horizontal_swing'}
@@ -88,15 +91,16 @@ def operating_mode_setting(snapshot, observed_at):
 
 
 class ControlHistoryEstimator:
-    def __init__(self, directory):
-        self.predictor = EnergyPredictor(directory)
+    def __init__(self, directory, model='extra_trees'):
+        self.model = model
+        self.predictor = EnergyPredictor(directory, model)
 
     def load(self):
-        return self.predictor.features(EnergyPredictor.MODEL_ID)
+        return self.predictor.features(self.model)
 
     def status(self):
         health = self.predictor.health()
-        return {**health, 'model':EnergyPredictor.MODEL_ID, 'model_id':'recorded_extra_trees_history_v1',
+        return {**health, 'model':self.model, 'model_id':'recorded_'+self.model+'_history_v1',
                 'workspace':'monitoring', 'source':SOURCE, 'history_seconds':HISTORY_SECONDS,
                 'max_cadence_seconds':MAX_CADENCE_SECONDS, 'output_unit':'kWh', 'horizon_hours':1,
                 'estimation_available':health.get('prediction_status') != 'unavailable',
@@ -107,8 +111,8 @@ class ControlHistoryEstimator:
                 'timestamp_role':'Observed timestamps determine elapsed intervals, filtering, grouping and gaps; no learned time-of-day effect.',
                 'reason':'Conditional control-model estimate after one minute of recorded settings; no measured consumption or confirmed runtime.'}
 
-    def estimate(self, rows, start, end, clocks=(None,None)):
-        response = dict(model=EnergyPredictor.MODEL_ID,model_id='recorded_extra_trees_history_v1',workspace='monitoring',
+    def estimate(self, rows, start, end, clocks=(None,None), interval_page=None, bucket_seconds=None):
+        response = dict(model=self.model,model_id='recorded_'+self.model+'_history_v1',workspace='monitoring',
             source=SOURCE,history_seconds=HISTORY_SECONDS,available=False,experimental=True,
             physical_accuracy_validated=False,runtime_confirmed=False,forecast_available=False,
             task='conditional_control_energy_estimation',horizon_hours=1,energy_kwh=None,average_power_kw=None,
@@ -129,6 +133,7 @@ class ControlHistoryEstimator:
             for row in sorted(group, key=lambda value: value.get('observed_at') or ''):
                 stamp, cadence = epoch(row.get('observed_at')), row.get('interval_seconds')
                 settings = recorded_settings(row.get('control_snapshot'),row.get('observed_at'))
+                settings.pop('power', None)  # The estimate is conditional on operation.
                 good = stamp is not None and row.get('clock_quality') == 'synchronized'
                 good &= isinstance(cadence,(float,int)) and not isinstance(cadence,bool) and math.isfinite(cadence) and 0 < cadence <= MAX_CADENCE_SECONDS
                 rate = None
@@ -137,7 +142,7 @@ class ControlHistoryEstimator:
                         # JSON keys also handle malformed structured input without uncaught TypeError.
                         key = json.dumps(settings,sort_keys=True,allow_nan=False)
                         if key not in rates:
-                            rates[key] = self.predictor.predict_recorded({'settings':settings})['kwh']
+                            rates[key] = self.predictor.predict_recorded({'model':self.model,'settings':settings})['kwh']
                         rate = rates[key]
                     except PredictionError as error:
                         if error.status >= 500:
@@ -156,7 +161,8 @@ class ControlHistoryEstimator:
             finish_segment()
         # Conflicting historical sensors cannot count the same AC interval twice.
         active, ambiguous = {}, 0
-        for item in sorted(intervals,key=lambda value:value['begin']):
+        intervals.sort(key=lambda item: (item['begin'], item['end'], item['row']['aircon_id'], item['row']['node_id']))
+        for item in intervals:
             ac = item['row']['aircon_id']
             live = [other for other in active.get(ac,[]) if other['end'] > item['begin']]
             for other in live:
@@ -164,14 +170,25 @@ class ControlHistoryEstimator:
                 ambiguous += 1
             active[ac] = [*live,item]
         devices,buckets,total,covered,count = {},{},0.,0.,0
-        bucket_seconds = max(60,math.ceil((upper-lower)/300))
+        if bucket_seconds is None:
+            bucket_seconds = max(60,math.ceil((upper-lower)/300))
+        page_items = []
+        native_chart = interval_page is not None and len(intervals) <= MAX_NATIVE_CHART_INTERVALS
+        chart_items, chart_buckets, last_covered = [], {}, {}
+        previous_end = None
         for item in intervals:
             if not item['valid']:
                 continue
             row,begin,finish = item['row'],item['begin'],item['end']
             for left,right in selected_spans(begin,finish,lower,upper,clocks):
+                page_index = count // INTERVAL_PAGE_SIZE + 1
+                keep_interval = interval_page is not None and page_index <= interval_page
+                if keep_interval and count % INTERVAL_PAGE_SIZE == 0:
+                    page_items.clear()
                 count += 1
-                device = devices.setdefault(row['node_id'],dict(node_id=row['node_id'],aircon_id=row['aircon_id'],
+                interval_start = left
+                interval_energy = 0.
+                device = devices.setdefault((row['node_id'],row['aircon_id']),dict(node_id=row['node_id'],aircon_id=row['aircon_id'],
                     sensor_name=row.get('sensor_name') or '',aircon_name=row.get('aircon_name') or '',
                     location=row.get('location') or '',aircon_type=row.get('aircon_type'),energy_kwh=0.,estimated_seconds=0.))
                 while right > left:
@@ -185,8 +202,40 @@ class ControlHistoryEstimator:
                     kwh = (rate_at(left)+rate_at(stop))*.5*span/3600
                     value=buckets.setdefault(bucket,dict(energy_kwh=0.,estimated_seconds=0.))
                     value['energy_kwh']+=kwh; value['estimated_seconds']+=span
+                    if interval_page is not None and not native_chart:
+                        assignment = (row['node_id'], row['aircon_id'])
+                        by_time = chart_buckets.setdefault(assignment, {})
+                        if bucket not in by_time:
+                            by_time[bucket] = dict(energy_kwh=0., gap_before=last_covered.get(assignment, left) < left)
+                        by_time[bucket]['energy_kwh'] += kwh
+                        last_covered[assignment] = stop
                     device['energy_kwh']+=kwh; device['estimated_seconds']+=span
                     total+=kwh; covered+=span; left=stop
+                    interval_energy += kwh
+                if keep_interval or native_chart:
+                    record = dict(
+                        observed_at=datetime.fromtimestamp(interval_start,timezone.utc).isoformat(),
+                        ended_at=datetime.fromtimestamp(right,timezone.utc).isoformat(),
+                        node_id=row['node_id'], aircon_id=row['aircon_id'],
+                        controller_name=row.get('sensor_name'), aircon_name=row.get('aircon_name'),
+                        estimated_seconds=right-interval_start, energy_kwh=interval_energy,
+                        gap_before=previous_end is not None and interval_start > previous_end)
+                    if keep_interval:
+                        page_items.append(record)
+                    if native_chart:
+                        chart_items.append(record)
+                previous_end = max(right, previous_end or right)
+        if interval_page is not None:
+            response['log_intervals'] = dict(items=page_items, total=count, page_size=INTERVAL_PAGE_SIZE,
+                page=min(interval_page,max(1,math.ceil(count/INTERVAL_PAGE_SIZE))))
+            for (node, aircon), by_time in chart_buckets.items():
+                device = devices[(node, aircon)]
+                for bucket, value in by_time.items():
+                    chart_items.append(dict(node_id=node, aircon_id=aircon, controller_name=device['sensor_name'],
+                        aircon_name=device['aircon_name'], **value,
+                        observed_at=datetime.fromtimestamp(max(lower, bucket*bucket_seconds),timezone.utc).isoformat(),
+                        ended_at=datetime.fromtimestamp(min(upper, (bucket+1)*bucket_seconds),timezone.utc).isoformat()))
+            response['chart_intervals'] = dict(items=chart_items, grouped=not native_chart)
         if covered <= 0:
             return {**response,'code':'CONTROL_HISTORY_UNAVAILABLE','rejected_readings':rejected,'ambiguous_intervals':ambiguous,
                 'reason':'Requires one minute of continuous recorded target, fan and mode with cadence at most 60 seconds. Missing settings, gaps and reboots restart history; no sensor-temperature fallback.'}

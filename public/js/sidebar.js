@@ -266,21 +266,13 @@ function initializeLogout() {
     e.preventDefault();
     e.stopPropagation();
     localStorage.setItem('ecoTrack_require_login', 'logout');
-    
-    // Save analytics snapshot before logging out
-    try {
-      const dateKey = new Date().toISOString().split('T')[0];
-      await fetch(`http://127.0.0.1:5000/api/analytics/snapshot?date=${dateKey}`, { method: 'POST' });
-      console.log('Snapshot saved successfully on logout');
-    } catch(err) {
-      console.error('Failed to save snapshot on logout:', err);
-    }
-    
+    window.electron?.invoke?.('auth-set-session', null)?.catch(() => {});
+
     // Clear authentication data and Supabase session
     try {
       const sb = window.supabaseClient || window.sb;
       if (sb && sb.auth && typeof sb.auth.signOut === 'function') {
-        await sb.auth.signOut();
+        await sb.auth.signOut({ scope: 'local' });
       }
     } catch (_) {}
 
@@ -288,6 +280,8 @@ function initializeLogout() {
     localStorage.removeItem('ecoTrack_auth_token');
     localStorage.removeItem('ecoTrack_refresh_token');
     localStorage.removeItem('ecoTrack_profile_user');
+    localStorage.removeItem('ecoTrack_remember_email');
+    localStorage.removeItem('ecoTrack_remember_username');
     localStorage.removeItem('sidebarCollapsed');
     sessionStorage.clear();
     

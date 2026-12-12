@@ -7,7 +7,7 @@ async function main(){
  fs.mkdirSync(out,{recursive:true});
  const source=read('public/nodes.html'),script=[...source.matchAll(/<script>([\s\S]*?)<\/script>/g)].find(m=>m[1].includes('const remoteCapture')).at(1);
  let markup=source.replace(/<script\b[^>]*>[\s\S]*?<\/script>/g,'').replace(/<link\b[^>]*>/g,'');
- markup=markup.replace('</head>','<style>'+read('public/styles.css')+'</style><style>'+read('public/css/controller-registration.css')+'</style></head>');
+ markup=markup.replace('</head>','<style>'+read('public/styles.css')+'</style><style>'+read('public/css/controller-registration.css')+'</style><style>'+read('public/css/device-registry.css')+'</style></head>');
  const win=new BrowserWindow({width:1120,height:960,show:false,webPreferences:{offscreen:true,contextIsolation:true,nodeIntegration:false,backgroundThrottling:false}});
  win.webContents.session.webRequest.onBeforeRequest({urls:['http://*/*','https://*/*']},(_d,done)=>done({cancel:true}));
  const errors=[];win.webContents.on('console-message',event=>{if(event.level==='error'){errors.push(event.message);console.error('Renderer:',event.message);}});
@@ -49,7 +49,7 @@ async function main(){
  };
  true;
  `);
- for(const file of ['public/js/device-labels.js','public/js/aircon-state.js','public/js/aircon-system.js','public/js/controller-locations.js','public/js/controller-registration.js'])
+ for(const file of ['public/js/device-registry.js','public/js/device-labels.js','public/js/aircon-state.js','public/js/aircon-system.js','public/js/controller-locations.js','public/js/controller-registration.js'])
   await win.webContents.executeJavaScript(read(file)+'\ntrue;');
  await win.webContents.executeJavaScript(script+"\ndocument.dispatchEvent(new Event('DOMContentLoaded'));true;");
  const checks=await win.webContents.executeJavaScript(`(async()=>{

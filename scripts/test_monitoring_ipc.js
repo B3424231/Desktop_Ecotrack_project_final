@@ -18,7 +18,7 @@ async function main() {
     rpc: async () => ({ data: isAdmin, error: null }) };
   const context = vm.createContext({ require, path, __dirname: path.join(__dirname, '../src'), mainWindow: { webContents: sender },
     ipcMain: { handle: (name, handler) => handlers.set(name, handler) }, getSupabaseAdmin: () => client,
-    databaseSessionSync: Promise.resolve(), console });
+    databaseSessionSync: Promise.resolve(), databaseSubject: 'fixture-user', console });
   vm.runInContext(section('function isTrustedDatabaseCaller(', 'let databaseSessionSync'), context);
   vm.runInContext(section('function registerDatabaseHandler(', '// Identifier lookup'), context);
   context.registerDatabaseHandler('fixture-monitor-admin', async () => { calls++; return { success: true }; });
@@ -35,7 +35,7 @@ async function main() {
   let assetWrites = 0, duplicate = false;
   client.from = table => { assert.equal(table, 'aircons'); return { insert(payload) { assetWrites++; assert.equal(payload.protocol, null); assert.equal(payload.node_id, null); assert.equal(payload.cooling_capacity_hp, null); return { select: () => ({ single: async () => duplicate ? ({ error: { code: '23505' } }) : ({ data: { id: 'fixture-ac-id', ...payload } }) }) }; } }; };
   context.require = require('node:module').createRequire(path.join(__dirname, '../src/main.js'));
-  vm.runInContext(section("registerDatabaseHandler('sensor-create-asset'", "ipcMain.handle('auth-lookup-user'"), context);
+  vm.runInContext(section("registerDatabaseHandler('sensor-create-asset'", "ipcMain.handle('auth-register-admin'"), context);
   const saveAsset = handlers.get('sensor-create-asset');
   const assetInput = { asset_tag: 'FIXTURE', name: 'Fixture AC', brand: 'Fixture', model: 'Fixture', aircon_type: 'Window', desired_state: { power: true }, node_id: 'untrusted-controller' };
   signedIn = false; assert.equal((await saveAsset(event, assetInput)).success, false);

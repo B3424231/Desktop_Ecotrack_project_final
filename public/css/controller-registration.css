@@ -15,7 +15,7 @@ html body.app-shell #nodeModal #cancelNodeModalBtn:focus-visible { outline:2px s
 #nodeModal #registrationCloudStatus[data-state="failed"],#nodeModal #registrationCloudStatus[data-state="bluetooth"] { background:#fff1f2; }
 #nodeModal #registrationCloudStatus[data-state="pending"] { background:var(--eco-raised, #f1f5f9); }
 #nodeModal #registrationCloudStatus[data-state="verifying"] { background:#fffbeb; }
-#nodeModal #registrationCloudMessage:empty,#nodeModal #existingCloudMessage:empty { display:none; }
+#nodeModal #registrationCloudMessage:empty { display:none; }
 #nodeModal [hidden] { display:none!important; }
 #nodeModal .registration-assignment { display:flex; gap:8px; margin:8px 0; }
 #nodeModal .registration-assignment label { flex:1; display:flex; align-items:center; gap:8px; padding:10px 12px; border:1px solid #cbd5e1; border-radius:10px; cursor:pointer; }
@@ -33,10 +33,6 @@ html body.app-shell #nodeModal #cancelNodeModalBtn:focus-visible { outline:2px s
 #nodeModal #registrationBrandList button { display:block; width:100%; text-align:left; padding:8px 10px; border-radius:6px; font-size:13px; }
 #nodeModal #registrationBrandList button:hover,#nodeModal #registrationBrandList .active,#nodeModal #registrationBrandList [aria-selected="true"] { color:#0f766e; background:#ccfbf1; }
 #nodeModal #registrationBrandList p { padding:10px; font-size:12px; color:#64748b; }
-#nodeModal #brandChipsContainer { display:none; }
-html body.app-shell #nodeModal .registration-manual-id-button { display:inline-flex; align-items:center; justify-content:center; gap:7px; min-height:38px; padding:8px 12px; border:1px solid var(--eco-input-border)!important; border-radius:9px; background:var(--eco-surface)!important; color:var(--eco-accent)!important; font-size:12px; font-weight:600; cursor:pointer; }
-html body.app-shell #nodeModal .registration-manual-id-button:hover { background:var(--eco-success-bg)!important; border-color:var(--eco-accent)!important; }
-html body.app-shell #nodeModal .registration-manual-id-button:focus-visible { outline:2px solid var(--eco-accent); outline-offset:3px; }
 #editNodeModal .controller-brand-list { position:relative; margin-top:6px; max-height:180px; overflow:auto; overscroll-behavior:contain; scrollbar-width:thin; padding:5px; border:1px solid var(--eco-input-border); border-radius:10px; background:var(--eco-surface); color:var(--eco-text); }
 #editNodeModal .controller-brand-list[hidden] { display:none!important; }
 html body.app-shell #editNodeModal .controller-brand-list button { display:block; width:100%; min-height:36px; padding:8px 10px; border:0; border-radius:7px; background:transparent; color:var(--eco-text); text-align:left; font-size:13px; cursor:pointer; }
@@ -101,3 +97,7 @@ html body.app-shell #viewNodeModal .controller-detail-signal > span { color:inhe
 
 /* Completed step headers remain legible status indicators. */
 #nodeModal button[data-step-complete="true"] { opacity:1; cursor:default; pointer-events:none; }
+
+#nodeModal .registration-save-feedback { flex-basis:100%; margin:0; font-size:12px; line-height:1.4; color:#9a3412; }
+#nodeModal .registration-footer:has(.registration-save-feedback:not([hidden])) { flex-wrap:wrap; }
+.dark #nodeModal .registration-save-feedback { color:#fcd34d; }

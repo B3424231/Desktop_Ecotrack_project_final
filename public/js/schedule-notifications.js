@@ -51,13 +51,13 @@
     const special = extras.map(([key,value]) => `${names[key] || key.replace(/_/g,' ')} ${value}`).join(', ');
     const action = ({on:'Turn on',off:'Turn off',turn_on:'Turn on',turn_off:'Turn off',change:'Change settings',change_settings:'Change settings'})[s.action] || (state.power === 'off' ? 'Turn off' : 'Unavailable');
     const fields = [['Action',action], ...(state.power === 'off' ? [] : [['Mode',state.mode],['Temperature',state.temp == null ? '' : `${state.temp} °C`],['Fan speed',state.fan],['Special functions',special]])];
-    const field = ([key,value]) => `<div class="flex justify-between gap-3"><dt class="text-gray-500 dark:text-gray-400">${escapeHtml(key)}</dt><dd class="font-semibold text-right break-words">${escapeHtml(value || 'Unavailable')}</dd></div>`;
-    return `<section class="max-h-[60vh] overflow-y-auto"><h3 class="text-xl font-bold">Scheduled command ${escapeHtml(status)}</h3><span class="inline-flex mt-2 px-3 py-1 rounded-full text-xs font-bold ${statusClass(status)}">${escapeHtml(label)}</span>
-      <div class="my-4 p-4 rounded-xl bg-gray-50 dark:bg-slate-900 border border-gray-200 dark:border-white/10"><strong>${escapeHtml(s.device_name || 'Device unavailable')}</strong><p class="text-sm text-gray-500">${escapeHtml([s.aircon_name,s.room_name].filter(Boolean).join(' · ') || 'Location unavailable')}</p></div>
+    const field = ([key,value]) => `<div class="flex justify-between gap-3${key === "Special functions" ? " sm:col-span-2" : ""}"><dt class="text-gray-500 dark:text-gray-400 shrink-0">${escapeHtml(key)}</dt><dd class="min-w-0 font-semibold text-right break-words">${escapeHtml(value || 'Unavailable')}</dd></div>`;
+    return `<section class="max-h-[60vh] overflow-y-auto"><h3 id="scheduleNotificationHeading" class="text-xl font-bold pr-10">Scheduled command ${escapeHtml(status)}</h3><span class="inline-flex mt-2 px-3 py-1 rounded-full text-xs font-bold ${statusClass(status)}">${escapeHtml(label)}</span>
+      <div class="my-4 p-4 rounded-xl bg-gray-50 dark:bg-slate-900 border border-gray-200 dark:border-white/10"><strong class="break-words">${escapeHtml(s.device_name || 'Device unavailable')}</strong><p class="text-sm text-gray-500">${escapeHtml([s.aircon_name,s.room_name].filter(Boolean).join(' · ') || 'Location unavailable')}</p></div>
       <dl class="grid gap-3 border-b border-gray-200 dark:border-white/10 pb-4 text-sm">${field(['Schedule',s.schedule_name])}${field(['Triggered',stamp(s.scheduled_at)])}</dl>
       <dl class="grid sm:grid-cols-2 gap-x-8 gap-y-3 py-4 text-sm">${fields.map(field).join('')}</dl>
       ${sent ? `<p class="rounded-xl p-3 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 text-sm font-semibold">IR command transmitted at ${escapeHtml(stamp(s.transmitted_at))}.</p>` : s.reason ? `<p class="rounded-xl p-3 bg-gray-50 dark:bg-slate-900 text-sm">${escapeHtml(s.reason)}</p>` : ''}
-      <p class="mt-3 text-sm text-gray-500">AC operation is not confirmed.</p>${scheduleUrl(record) ? '' : '<p class="mt-4 text-sm">Schedule link unavailable.</p>'}</section>`;
+      ${scheduleUrl(record) ? '' : '<p class="mt-4 text-sm">Schedule link unavailable.</p>'}</section>`;
   }
 
   const api={TYPE,isSchedule,toMessage,renderDetails,scheduleUrl,escapeHtml,statusClass};

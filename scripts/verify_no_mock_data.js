@@ -80,10 +80,10 @@ test(
 test(
   'sensor-workspace.js: Observations come from the local monitoring API',
   sensorCode.includes("'/api/monitoring'") && sensorCode.includes("request('/devices'") &&
-    sensorCode.includes("request('/analytics?'") && sensorCode.includes("request('/telemetry?'") &&
-    sensorCode.includes("request('/energy?'") && sensorCode.includes('nodes = data.items') &&
-    sensorCode.includes('history = rows?.items || []'),
-  'The current telemetry, analytics and energy views no longer use recorded monitoring responses'
+    sensorCode.includes("request('/analytics?'") && sensorCode.includes("readExportRows('/telemetry'") &&
+    sensorCode.includes("request('/energy?'") && sensorCode.includes("request('/device-events?'") &&
+    sensorCode.includes('nodes = data.items'),
+  'The desktop views no longer request recorded monitoring and Aircon Control history'
 );
 // Exercise the real formatting/power helpers so missing values cannot silently become
 // plausible readings, and requested/online state cannot become confirmed AC power.
@@ -94,18 +94,16 @@ try {
     return match[0];
   };
   const context = vm.createContext({});
-  vm.runInContext(['esc','num','rotationValue','stamp','badge','state'].map(declaration).join('\n') +
-    '\nthis.currentSensor = {num,rotationValue,stamp,state};', context);
+  vm.runInContext(['esc','num','stamp','badge','state'].map(declaration).join('\n') +
+    '\nthis.currentSensor = {num,stamp,state};', context);
   const sensor = context.currentSensor;
   test('sensor-workspace.js: Missing measurements use a dash and real zero stays zero',
     [null,undefined,NaN,Infinity,'23'].every(value => sensor.num(value) === '—') &&
       /^0(?:\.0+)?$/.test(sensor.num(0)),
     'A missing/invalid measurement is presented as a number or a valid zero is discarded');
-  test('sensor-workspace.js: Faulty rotation stays null and absent timestamps stay unrecorded',
-    sensor.rotationValue(null) === null && sensor.rotationValue({rotation_rpm:120,rotation_quality:'fault'}) === null &&
-      sensor.rotationValue({rotation_rpm:-1}) === null && sensor.rotationValue({rotation_rpm:0,rotation_quality:'ok'}) === 0 &&
-      sensor.stamp(null) === 'No reading' && sensor.stamp('invalid') === 'No reading',
-    'Faulty/missing measurements or dates are replaced with fabricated observations');
+  test('sensor-workspace.js: Absent or invalid timestamps stay unrecorded',
+    sensor.stamp(null) === 'No reading' && sensor.stamp('invalid') === 'No reading',
+    'Missing or invalid dates are replaced with fabricated observations');
   const unknown = [null,{}, {status:'online',desired_state:{power:true}}].map(value => sensor.state(value));
   test('sensor-workspace.js: AC power requires explicit fresh feedback',
     unknown.every(value => value.includes('Not reported') && !value.includes('Confirmed ON')) &&
@@ -162,11 +160,9 @@ htmlFiles.forEach(htmlPath => {
     'Still loads a legacy mock data provider script'
   );
 });
-for (const file of ['telemetry.html','analytics.html','sensor-logs.html']) {
-  test(`${file}: Loads the current recorded-data workspace`,
-    /<script\b[^>]*\bsrc=["'][^"']*\/sensor-workspace\.js(?:[?][^"']*)?["']/i.test(fs.readFileSync(path.join(publicRoot,file),'utf8')),
-    'The active sensor page no longer loads the audited workspace renderer');
-}
+test('Device logs loads the current recorded-data workspace',
+  /<script\b[^>]*\bsrc=["'][^"']*\/sensor-workspace\.js(?:[?][^"']*)?["']/i.test(fs.readFileSync(path.join(publicRoot, 'sensor-logs.html'),'utf8')),
+  'Device logs no longer loads the audited workspace renderer');
 
 // 10. staff.js & staff.html (Registered Maintenance Staff)
 const staffJsPath = path.join(__dirname, '../public/js/staff.js');

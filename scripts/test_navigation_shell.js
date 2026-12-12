@@ -55,9 +55,9 @@ let server, browser;
     await page.evaluate(({ theme, cache, sidebar, cacheVersion }) => {
       localStorage.setItem('ecoTrackTheme', theme);
       localStorage.setItem('sidebarCollapsed', 'false');
-      const cachedSidebar = cache === 'current' ? sidebar : sidebar.replace('</nav>', '<a href="telemetry.html">Telemetry</a></nav>');
+      const cachedSidebar = cache === 'current' ? sidebar : sidebar.replace('</nav>', '<a href="telemetry.html">Live readings</a><a href="analytics.html">Analytics</a></nav>');
       sessionStorage.setItem('ecoTrack_sidebar_html', cachedSidebar);
-      sessionStorage.setItem('ecoTrack_sidebar_ver', cache === 'current' ? cacheVersion : 'previous-template-version');
+      sessionStorage.setItem('ecoTrack_sidebar_ver', cache === 'current' ? cacheVersion : 'v31-sidebar');
     }, { theme, cache, sidebar, cacheVersion });
     await page.addInitScript(() => {
       window.__shellFrames = [];
@@ -70,11 +70,12 @@ let server, browser;
           header: sidebar.style.getPropertyValue('--eco-page-header-height'),
           layoutTransitions: nav.getAnimations().map(animation => animation.transitionProperty).filter(Boolean)
         });
-        if (performance.now() < 850) requestAnimationFrame(sample);
+        if (!window.__shellFrames.length || performance.now() < 850) requestAnimationFrame(sample);
       };
       requestAnimationFrame(sample);
     });
     await page.goto(site + '/case.html');
+    await page.waitForFunction(() => window.__shellFrames?.length > 0);
     await page.waitForTimeout(900);
     const state = await page.evaluate(() => ({
       frames: window.__shellFrames,
@@ -91,13 +92,11 @@ let server, browser;
     if (width > 760) assert(state.frames.every(frame => frame.navHeight > 200), 'Navigation is never clipped to a few pixels');
     assert(Math.abs(state.header - state.sidebarHeader) < 2, 'Settled header dividers remain aligned');
     assert.equal(state.navLinks, 10);
+    assert.equal(await page.locator('#sidebarNav a[href="activity-logs.html"]').count(), 1);
     assert.equal(await page.locator('#sidebarNav a[href="telemetry.html"]').count(), 0);
-    const analyticsGroup = await page.locator('#sidebarNav a[href="analytics.html"]').evaluate(link => {
-      let header = link.previousElementSibling;
-      while (header && !header.classList.contains('sidebar-section-header')) header = header.previousElementSibling;
-      return header?.textContent.trim();
-    });
-    assert.equal(analyticsGroup, 'Control Center');
+    assert.equal(await page.locator('#sidebarNav a[href="analytics.html"]').count(), 0);
+    assert.equal(await page.locator('#sidebarNav a[href="sensor-logs.html"]').count(), 1);
+    assert.equal(await page.locator('#sidebarNav a[href="dashboard.html"]').count(), 1);
     assert.equal(state.cache, cacheVersion);
     assert.equal(state.dark, theme === 'dark');
     if (width > 760) {
@@ -114,6 +113,16 @@ let server, browser;
       assert.equal(await page.locator('#ecoNavigationMenu').getAttribute('aria-expanded'), 'false');
       assert.equal(await page.locator('main').evaluate(el => el.inert), false);
     }
+    await page.goto(site + '/analytics.html?date=2026-11-11');
+    await page.waitForURL(site + '/sensor-logs.html?date=2026-11-11');
+    assert.equal(await page.locator('main h1').innerText(), 'Energy & costs');
+    await page.locator('#sidebarNav a[href="sensor-logs.html"]').waitFor({ state: 'attached' });
+    assert.equal(await page.locator('#sidebarNav a[href="analytics.html"]').count(), 0);
+    await page.goto(site + '/telemetry.html?date=2026-11-11');
+    await page.waitForURL(site + '/sensor-logs.html?date=2026-11-11#sensorLogTitle');
+    await page.locator('a[href="#sensorLogTitle"][aria-current="page"]').waitFor({ state: 'attached' });
+    assert(await page.locator('#sensorLogTitle').isVisible());
+    assert.equal(await page.locator('#sensorFleet').count(), 0);
     assert.deepEqual(errors, []);
     const entry = { theme, cache, width, frames: state.frames.length, incompleteHeaderFrames: state.frames.filter(frame => frame.ready === 'loading').length, status: 'PASS' };
     results.push(entry); console.log('PASS navigation shell', JSON.stringify(entry));

@@ -116,9 +116,9 @@ function makePage(page){
 function element(tag='div'){
   const handlers=new Map(), classes=new Set();
   const el={tagName:tag.toUpperCase(),value:'',textContent:'',disabled:false,children:[],options:[],dataset:{},style:{setProperty(){}},
-    classList:{add(...c){c.forEach(x=>classes.add(x));},remove(...c){c.forEach(x=>classes.delete(x));},contains:c=>classes.has(c)},
+    classList:{add(...c){c.forEach(x=>classes.add(x));},remove(...c){c.forEach(x=>classes.delete(x));},contains:c=>classes.has(c),toggle(c,force){const enabled=force===undefined?!classes.has(c):!!force;if(enabled)classes.add(c);else classes.delete(c);return enabled;}},
     appendChild(child){el.children.push(child);if(el.tagName==='SELECT')el.options.push(child);return child;},
-    setAttribute(key,val){el[key]=val;},getAttribute(key){return el[key];},addEventListener(name,fn){if(!handlers.has(name))handlers.set(name,[]);handlers.get(name).push(fn);},
+    setAttribute(key,val){el[key]=val;},removeAttribute(key){delete el[key];},getAttribute(key){return el[key];},addEventListener(name,fn){if(!handlers.has(name))handlers.set(name,[]);handlers.get(name).push(fn);},
     async trigger(name){for(const fn of handlers.get(name)||[])await fn({target:el,preventDefault(){},stopPropagation(){}});},
     querySelector(){return null;},querySelectorAll(){return [];},remove(){},focus(){},handlers
   };
@@ -127,6 +127,7 @@ function element(tag='div'){
   return el;
 }
 function loadStudio(app,requested=asset){
+  vm.runInContext(read('public/js/ir-code-catalog.js'),app.context,{filename:'ir-code-catalog.js'});
   const html=read('public/ir-library.html');
   const tags=new Map([...html.matchAll(/<([a-z][\w-]*)\b([^>]*\bid="([^"]+)"[^>]*)>/gi)].map(match=>[match[3],{tag:match[1],attributes:match[2]}]));
   const elements=new Map(),callbacks=[];
@@ -142,8 +143,8 @@ function loadStudio(app,requested=asset){
   };
   app.doc.getElementById=get;app.doc.createElement=element;app.doc.addEventListener=(name,fn)=>{if(name==='DOMContentLoaded')callbacks.push(fn);};
   app.window.location.search='?id='+encodeURIComponent(requested);
-  const code=[...html.matchAll(/<script(?:\s[^>]*)?>([\s\S]*?)<\/script>/g)].map(x=>x[1]).find(x=>x.includes('let currentDevice = null'));
-  assert(code);vm.runInContext(code,app.context,{filename:'ir-library.html:inline'});
+  assert(html.includes('js/protocol-studio.js'),'Studio loads its external controller');
+  vm.runInContext(read('public/js/protocol-studio.js'),app.context,{filename:'protocol-studio.js'});
   callbacks.forEach(fn=>fn());return {get,elements};
 }
 async function run(){
@@ -198,6 +199,47 @@ async function run(){
   const studio=loadStudio(apps[4]);
   assert.equal(studio.get('targetDeviceSelect').value,asset);assert.equal(studio.get('protocolSelect').value,'DAIKIN64');
   const studioWritesBefore=writes.length,studioCommandsBefore=db.ecotrack_device_commands.length;
+  const catalog=apps[4].window.EcoTrackBuiltInIrCodes;
+  for(const protocol of apps[4].system.CapabilityEngine.getSupportedProtocols().map(row=>row.protocol_name)){
+    studio.get('protocolSelect').value=protocol;await studio.get('protocolSelect').trigger('change');
+    const expected=catalog.protocols[protocol].commands.find(command=>command.command_type===studio.get('builtInCommandSelect').value);
+    assert(expected,protocol+' has built-in commands without capturing a remote');
+    assert.equal(studio.get('builtInCodeHex').value,expected.hex);
+    assert.equal(studio.get('builtInCodeRaw').value,expected.raw_data);
+    assert(studio.get('builtInCodeStatus').textContent.includes('No remote capture required'));
+    assert.equal(studio.get('savedCodeSelect').options.length,1,'Built-in codes do not become saved captures');
+    studio.get('builtInCommandSelect').value='COOL_18C';await studio.get('builtInCommandSelect').trigger('change');
+    assert.equal(studio.get('builtInCodeHex').value,catalog.protocols[protocol].commands[0].hex);
+  }
+  assert.equal(studio.get('protocolSelect').options.length,18);
+  checks.push('All 18 selectable protocols show built-in hex/raw command examples without a remote capture; changing commands updates the code without fabricating saved captures.');
+  studio.get('protocolSelect').value='DAIKIN64';await studio.get('protocolSelect').trigger('change');
+
+  if(process.argv.includes('--ir-studio-only')){
+    const manager=apps[4].system.AirconProfileManager;
+    const beforeCommands=db.ecotrack_device_commands.length;
+    const beforeName=manager.getById(asset).name;
+    studio.get('protocolSelect').value='GREE';await studio.get('protocolSelect').trigger('change');
+    assert.equal(studio.get('applyProtocolBtn').disabled,false);
+    await studio.get('applyProtocolBtn').trigger('click');
+    assert.equal(db.aircons[0].protocol_name,'GREE');assert.equal(manager.getById(asset).protocol_name,'GREE');
+    assert.equal(manager.getById(asset).name,beforeName);assert.equal(db.aircons[0].brand,'Daikin');
+    assert.equal(studio.get('applyProtocolBtn').textContent,'Applied');assert.equal(studio.get('applyProtocolBtn').disabled,true);
+    assert(studio.get('applyProtocolStatus').textContent.includes('saved'));
+    await apps[4].system.syncWithDatabase();assert.equal(manager.getById(asset).protocol_name,'GREE');
+    studio.get('protocolSelect').value='TCL112AC';await studio.get('protocolSelect').trigger('change');
+    failure={table:'aircons',operation:'upsert',message:'Protocol save denied'};
+    await studio.get('applyProtocolBtn').trigger('click');failure=null;
+    assert.equal(manager.getById(asset).protocol_name,'GREE');assert.equal(db.aircons[0].protocol_name,'GREE');
+    assert(studio.get('applyProtocolStatus').textContent.includes('Protocol save denied'));
+    assert.equal(studio.get('applyProtocolBtn').disabled,false);
+    assert.equal(db.ecotrack_device_commands.length,beforeCommands);
+    const absent=loadStudio(makePage('missing-target'), 'deleted-target');
+    assert(absent.get('builtInCodeHex').value);assert(absent.get('builtInCodeRaw').value);
+    assert.equal(absent.get('builtInCommandSelect').disabled,false);assert.equal(absent.get('applyProtocolBtn').disabled,true);
+    checks.push('Apply persists the exact protocol to the selected AC, survives refresh, preserves identity, handles rejected saves and queues no IR commands; catalog browsing works without an AC.');
+    return;
+  }
   studio.get('protocolSelect').value='DAIKIN2';await studio.get('protocolSelect').trigger('change');
   await a.syncWithDatabase();assert.equal(studio.get('protocolSelect').value,'DAIKIN2');
   assert.equal(manager.getById(asset).protocol_name,'DAIKIN64');
@@ -291,7 +333,8 @@ async function run(){
     assert.equal(profile.state.power,false);assert.equal(profile.state.temperature,24);
     assert.equal(app.window.EcoTrackAirconState.describeAirconState(profile.control_snapshot).label,'REMOTE OFF');
   }
-  assert(fields.get('.ac-status-badge').innerHTML.includes('Power unconfirmed'));
+  assert(fields.get('.ac-status-badge').innerHTML.includes('OFF'),'Dashboard badge follows the recorded power setting');
+  assert.equal(apps[0].window.EcoTrackAirconState.describeAirconState(manager.getById(asset).control_snapshot).power,null,'A remote OFF setting is not physical AC feedback');
   assert.equal(fields.get('.power-toggle-btn').getAttribute('data-current-power'),'0');
   await vm.runInContext('loadSchedulerWithSWR(true)',apps[2].context);
   assert.equal(vm.runInContext('getSchedulerPowerMode(savedRooms.__unassigned_controllers__.nodes[0])',apps[2].context),'OFF');
@@ -299,7 +342,8 @@ async function run(){
   db.ecotrack_device_state[0].latest_ir={...offFrame,sequence:3,received_at:onTime,state:{power:true,temp:25,mode:'fan',fan:'low'}};
   const writesBeforeRefresh=writes.length,readsBeforeRefresh=reads.length;
   [...apps[0].intervals.values()].find(timer=>timer.ms===5000).fn();await flush();
-  assert.equal(manager.getById(asset).state.power,true);assert(fields.get('.ac-status-badge').innerHTML.includes('Power unconfirmed'));
+  assert.equal(manager.getById(asset).state.power,true);assert(fields.get('.ac-status-badge').innerHTML.includes('ON'));
+  assert.equal(apps[0].window.EcoTrackAirconState.describeAirconState(manager.getById(asset).control_snapshot).confirmed,false);
   assert.equal(String(fields.get('.target-temp-val').textContent),'25');
   assert.equal(writes.length,writesBeforeRefresh);assert(reads.length>readsBeforeRefresh);
   checks.push('With real-time events missing, the timer imports a later remote ON and new setpoint into the open card using reads only.');
@@ -318,9 +362,9 @@ async function run(){
   db.aircons[0].desired_state={power:'off',temp:25,mode:'cool',fan:'auto'};db.aircons[0].commanded_at=new Date(Date.now()+8000).toISOString();db.aircons[0].command_status='queued';
   db.ecotrack_device_state[0].latest_ir={...offFrame,sequence:3,received_at:onTime,state:{power:true,temp:25,mode:'fan',fan:'low'}};
   [...apps[0].intervals.values()].find(timer=>timer.ms===5000).fn();await flush();
-  assert.equal(manager.getById(asset).state.power,false);assert(fields.get('.ac-status-badge').innerHTML.includes('Power unconfirmed'));
+  assert.equal(manager.getById(asset).state.power,false);assert(fields.get('.ac-status-badge').innerHTML.includes('OFF'));assert.equal(apps[0].window.EcoTrackAirconState.describeAirconState(manager.getById(asset).control_snapshot).confirmed,false,'Selected/remote power is not current physical feedback');
   db.aircons[0].command_status='transmitted';[...apps[0].intervals.values()].find(timer=>timer.ms===5000).fn();await flush();
-  assert(fields.get('.ac-status-badge').innerHTML.includes('Power unconfirmed'));
+  assert(fields.get('.ac-status-badge').innerHTML.includes('OFF'));assert.equal(apps[0].window.EcoTrackAirconState.describeAirconState(manager.getById(asset).control_snapshot).confirmed,false,'Selected/remote power is not current physical feedback');
   checks.push('A newer UI OFF request replaces an older remote ON; the request and receipt remain unconfirmed physical operation on the open card.');
   const helper=apps[0].window.EcoTrackAirconState;
   const stableSnapshot=copy(manager.getById(asset).control_snapshot);
@@ -331,13 +375,13 @@ async function run(){
   const tclOff={protocol:'TCL112AC',frame_kind:'full_state',raw_data:'3000,1650,500',raw_count:227,sequence:40,hex:'0x23CB2601002003074000000080CB',captured_at_epoch_ms:Date.now()+13000,received_at:new Date(Date.now()+13000).toISOString(),state:{power:false,temp:24,mode:'cool',fan:'auto'}};
   db.ecotrack_device_state[0].latest_ir=tclOff;
   [...apps[0].intervals.values()].find(timer=>timer.ms===5000).fn();await flush();
-  assert.equal(manager.getById(asset).state.power,false);assert(fields.get('.ac-status-badge').innerHTML.includes('Power unconfirmed'));
+  assert.equal(manager.getById(asset).state.power,false);assert(fields.get('.ac-status-badge').innerHTML.includes('OFF'));assert.equal(apps[0].window.EcoTrackAirconState.describeAirconState(manager.getById(asset).control_snapshot).confirmed,false,'Selected/remote power is not current physical feedback');
   const actualOffTime=manager.getById(asset).control_snapshot.observed_remote_at;
   db.ecotrack_device_state[0].latest_ir={protocol:'TCL112AC',frame_kind:'settings_only',raw_count:227,raw_data:'3000,1650,500',sequence:41,received_at:new Date(Date.now()+14000).toISOString(),state:{power:true,temp:23,mode:'fan',fan:'low'},last_decoded:tclOff};
   [...apps[0].intervals.values()].find(timer=>timer.ms===5000).fn();await flush();
   for(const app of apps)assert.equal(app.system.AirconProfileManager.getById(asset).state.power,false);
   assert.equal(manager.getById(asset).control_snapshot.observed_remote_at,actualOffTime);
-  assert(fields.get('.ac-status-badge').innerHTML.includes('Power unconfirmed'));
+  assert(fields.get('.ac-status-badge').innerHTML.includes('OFF'));assert.equal(apps[0].window.EcoTrackAirconState.describeAirconState(manager.getById(asset).control_snapshot).confirmed,false,'Selected/remote power is not current physical feedback');
   checks.push('A full TCL OFF stays OFF across all five pages when an auxiliary packet carries the previous ON fields; auxiliary power is never a fresh reading.');
   const delayed=helper.remoteObservation({...tclOff,captured_at_epoch_ms:Date.parse('2026-10-09T15:00:00Z'),received_at:'2026-10-09T15:00:10Z'},'2026-10-09T15:00:10Z');
   assert.equal(delayed.observed_remote_at,'2026-10-09T15:00:00.000Z');
@@ -431,10 +475,12 @@ async function run(){
   const absent=loadStudio(makePage('missing-target'), 'deleted-target');
   assert.equal(absent.get('targetDeviceSelect').value,'');assert.equal(absent.get('autoDetectBtn').disabled,true);assert.equal(absent.get('latestLearnedFrameBtn').disabled,true);assert(absent.get('learnedFramePanel').classList.contains('hidden'));
   checks.push('A missing Studio deep-link target stays unavailable and never changes another AC.');
+  assert(absent.get('builtInCodeHex').value);assert(absent.get('builtInCodeRaw').value);assert.equal(absent.get('builtInCommandSelect').disabled,false);
+  checks.push('The built-in catalog remains available without a registered AC or controller.');
 }
 run().then(()=>{
-  const report={status:'passed',count:checks.length,checks,liveDatabaseModified:false,physicalHardwareTested:false};
+  const report={status:'passed',scope:process.argv.includes('--ir-studio-only')?'ir-studio':'five-page',count:checks.length,checks,liveDatabaseModified:false,physicalHardwareTested:false};
   fs.mkdirSync(path.join(root,'reports/page-connections'),{recursive:true});
-  fs.writeFileSync(path.join(root,'reports/page-connections/integration-tests.json'),JSON.stringify(report,null,2)+'\n');
+  fs.writeFileSync(path.join(root,'reports/page-connections/'+(process.argv.includes('--ir-studio-only')?'ir-studio-tests':'integration-tests')+'.json'),JSON.stringify(report,null,2)+'\n');
   console.log('Five-page integration: '+checks.length+' checks passed (in-memory fixtures, no network).');
 }).catch(error=>{console.error(error);process.exitCode=1;});

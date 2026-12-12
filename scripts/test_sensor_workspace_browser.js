@@ -71,7 +71,7 @@ async function main() {
   await page.locator('#tabBtnProfile').focus(); await page.keyboard.press('End'); assert.equal(await page.locator('#tabBtnHistory').getAttribute('aria-selected'),'true'); await page.locator('#tabBtnProfile').click();
   assert.equal(await page.evaluate(() => EcoTrackMode.mode), 'both');
   assert.equal(await page.locator('#sidebarModeSwitch').count(),0);
-  for(const route of ['control.html','analytics.html','sensor-logs.html','nodes.html','rules.html','profile.html'])assert(await page.locator('a.nav-link[href="'+route+'"]').isVisible());
+  for(const route of ['control.html','sensor-logs.html','nodes.html','rules.html','profile.html'])assert(await page.locator('a.nav-link[href="'+route+'"]').isVisible());
   await page.reload();assert.equal(await page.evaluate(()=>EcoTrackMode.mode),'both');
   results.push('Combined workspace persists across reload and exposes control, analytics, registration and rules navigation');
   if (process.env.ECOTRACK_QA_PROFILE_ONLY === '1') {
@@ -102,33 +102,28 @@ async function main() {
     results.forEach(result => console.log('PASS ' + result)); await ctx.close(); return;
   }
   await page.goto(site + '/control.html');assert(new URL(page.url()).pathname.endsWith('/control.html'));
-  await page.goto(site + '/telemetry.html'); await page.waitForFunction(() => document.getElementById('sensorConnection')?.textContent.startsWith('Local backend connected'));
-  assert.equal(await page.locator('#registerSensor').count(), 0);
-  assert.equal(await page.getByRole('button', { name: 'Register AC Sensor', exact: true }).count(), 0);
-  assert.equal(await page.locator('#sensorSync, #sensorAvailable, #sensorSelect').count(), 0);
-  assert.equal(await page.locator('.sensor-telemetry-layout > .sensor-panel').count(), 2);
-  await page.locator('#sensorLocations').getByText('Room A', { exact: true }).waitFor();
-  assert.equal(await page.locator('.sensor-cabinet h2').innerText(), 'Location');
-  assert(await page.locator('.sensor-location-level-0').isVisible());
-  assert(await page.locator('.sensor-location-level-1').isVisible());
-  const spacing = await page.evaluate(() => { const content = document.querySelector('.sensor-content'), panels = document.querySelector('.sensor-telemetry-layout'); return content.getBoundingClientRect().bottom - panels.getBoundingClientRect().bottom; }); assert(spacing < 45, 'Telemetry panels must fill the available desktop height');
+  await page.goto(site + '/telemetry.html');
+  await page.waitForURL(site + '/sensor-logs.html#sensorLogTitle');
+  await page.locator('a[href="#sensorLogTitle"][aria-current="page"]').waitFor();
+  assert.equal(await page.locator('#sidebarNav a[href="telemetry.html"], #sensorFleet').count(), 0);
   // Registry/ingestion setup uses the authenticated local IPC adapter in this disposable DB.
   const asset = await createSensorAsset(fixtureClient, { asset_tag: 'FIXTURE-AC', name: 'Fixture AC', brand: 'Fixture Brand', model: 'Fixture Model', aircon_type: 'Window Type' });
   registered = (await requestMonitoring({ action: 'create', data: { name: 'Fixture Sensor', aircon_id: asset.data.id, location: 'Fixture Building · Floor 1 · Room A', state_source: 'power_meter', expected_interval_seconds: 60 } }, { backendUrl: api, adminToken, lookupAircon: async id => assets.find(asset => asset.id === id) })).data;
   assert(registered.id);
   assert.equal(await page.evaluate(token => Object.values(localStorage).some(value => value.includes(token)), registered.device_token), false);
-  results.push('Desktop-reference Telemetry cabinet and sensor interface, no available panel, dropdown or duplicate registration button, real authenticated sensor registry and no credential caching');
+  results.push('Retired Live readings URL opens Device logs, registry setup remains authenticated, and device credentials stay out of browser storage');
   await page.goto(site + '/sensor-logs.html'); await page.waitForFunction(() => document.getElementById('sensorConnection')?.textContent.startsWith('Local backend connected'));
   assert.equal(await page.locator('#sensorLogTable th').count(), 11, 'Sensor column headers must remain visible with no readings');
+  await page.locator('a[href="#sensorLogTitle"]').click();
   assert(await page.locator('#sensorLogTable .sensor-log-empty-icon').isVisible()); assert.equal(await page.locator('#sensorLogTable .sensor-log-empty button').count(),0);
   assert.equal(await page.locator('[data-export="csv"]').count(), 0);
   assert(await page.locator('#headerExportPdfBtn').isEnabled()); assert(await page.locator('#headerExportExcelBtn').isEnabled());
-  // Real export lifecycle: stall summary loading, inspect visible progress, then cancel.
+  await page.locator('a[href="#forecastOverview"]').click();
+  // Exercise cancellation in the retained populated-report mode, which reads summaries.
+  await page.locator('body').evaluate(body => { delete body.dataset.exportContent; });
   for(const theme of ['dark','light'])for(const width of [1460,390]){
     await page.setViewportSize({width,height:1000});await page.evaluate(theme=>document.documentElement.classList.toggle('dark',theme==='dark'),theme);
-    for(const id of ['energyTrendChart','estimatedCostChart','dualAxisChart']){
-      assert.equal(await page.locator('#'+id).evaluate(canvas=>getComputedStyle(canvas).visibility),'hidden');
-    }
+    assert.equal(await page.locator('#energyTrendChart').evaluate(canvas=>getComputedStyle(canvas).visibility),'hidden');
     const layout=await page.locator('#energyTrendEmpty').evaluate(element=>{const box=element.getBoundingClientRect(),text=element.querySelector('span').getBoundingClientRect();return {direction:getComputedStyle(element).flexDirection,inside:text.left>=box.left && text.right<=box.right && text.top>=box.top && text.bottom<=box.bottom};});
     assert.equal(layout.direction,'column');assert(layout.inside);await page.locator('#energyTrendEmpty').scrollIntoViewIfNeeded();await page.screenshot({path:path.join(out,`sensor-chart-empty-${width}-${theme}.png`)});
     for(const format of ['pdf','xlsx']){
@@ -151,11 +146,12 @@ async function main() {
     }
   }
   await page.setViewportSize({width:1460,height:1000});await page.evaluate(()=>document.documentElement.classList.add('dark'));
-  results.push('Centered empty charts without axes; matching export dialog, visible stage progress and Cancel/Escape without download in dark/light at desktop/mobile widths');
+  await page.locator('body').evaluate(body => { body.dataset.exportContent = 'blank'; });
+  results.push('Centered empty charts and populated-report cancellation in dark/light at desktop/mobile widths');
   for (const format of ['pdf', 'xlsx']) { const pending = page.waitForEvent('download'); await page.locator(`[data-export="${format}"]`).click(); const file = await pending; assert.equal(file.suggestedFilename(),`EcoTrack_AC_Energy_Report_2026-10-19.${format}`); await file.saveAs(path.join(out, 'empty-sensor-logs.' + format)); await page.waitForFunction(() => !document.getElementById('headerExportPdfBtn').disabled); }
-  await page.locator('#sensorLogTable').scrollIntoViewIfNeeded(); await page.screenshot({ path: path.join(out, 'sensor-empty-table-dark.png') });
+  await page.locator('a[href="#sensorLogTitle"]').click();await page.locator('#sensorLogTable').scrollIntoViewIfNeeded(); await page.screenshot({ path: path.join(out, 'sensor-empty-table-dark.png') });
   await page.locator('#openTopConsumersModalBtn').click(); await page.locator('#sensorDialog[open]').waitFor();
-  assert.equal(await page.locator('#sensorDialog [data-category]').count(), 5);
+  assert.deepEqual(await page.locator('#sensorDialog [data-category]').evaluateAll(items => items.map(item => item.dataset.category)), ['locations','airconTypes']);
   await page.locator('#sensorConsumerState[data-phase="empty"]').waitFor();
   assert(await page.locator('#sensorConsumerContent').isHidden());
   assert((await page.locator('#sensorConsumerState').innerText()).includes('Energy rankings are not ready'));
@@ -163,25 +159,16 @@ async function main() {
   await page.locator('#sensorConsumerState [data-consumer-retry]').click();await page.locator('#sensorConsumerState[data-phase="empty"]').waitFor();
   assert.equal(await page.locator('#sensorDialog').getAttribute('aria-busy'),'false');
   await page.screenshot({ path: path.join(out, 'sensor-top-consumers-dark.png') }); await page.keyboard.press('Escape'); assert(await page.locator('#openTopConsumersModalBtn').evaluate(element => element === document.activeElement));
-  results.push('Empty sensor logs retain 12 columns; CSV removed; highlighted PDF/Excel export empty reports; Top Consumers explains unavailable coverage and retries without invented rankings');
-  await page.goto(site + '/telemetry.html'); await page.waitForFunction(() => document.getElementById('sensorConnection')?.textContent.startsWith('Local backend connected'));
+  results.push('Empty sensor logs retain 11 columns; CSV removed; highlighted PDF/Excel export empty reports; Top Consumers explains unavailable coverage and retries without invented rankings');
   const now = fixtureNow, cadence = 60, samples = Array.from({ length: 58 }, (_, i) => ({ boot_id: 'fixture-boot', sequence: i, observed_at: new Date(now - (57 - i) * cadence * 1000).toISOString(), clock_quality: 'synchronized', interval_seconds: cadence, outlet_temperature_c: i === 0 ? null : 18 + i / 100, rotation_rpm: i === 1 ? 0 : 30 + i, ac_on: i < 24 ? true : i < 40 ? false : null, ...(i < 40 ? { state_source: 'power_meter' } : {}), battery_voltage: 3.8, rssi_dbm: -61, connection_status: 'online', operating_mode: i < 24 ? 'cool' : i < 40 ? 'fan_only' : i < 45 ? 'heat' : i < 50 ? 'off' : null }));
   const upload = await fetch(api + '/api/monitoring/telemetry', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + registered.device_token }, body: JSON.stringify({ device_id: registered.id, samples }) }); assert.equal(upload.status, 200);
-  await page.locator('#sensorRefresh').click(); await page.waitForFunction(()=>!document.getElementById('sensorRefresh').disabled);assert.equal(await page.getByTitle('Setpoint unavailable').innerText(),'—'); await page.screenshot({ path: path.join(out, 'telemetry-dark.png') });
-  await page.locator('[data-sensor-detail]').first().click(); await page.getByRole('dialog').waitFor(); assert((await page.locator('.sensor-detail-list').innerText()).includes('Fixture AC')); await page.keyboard.press('Escape');
   // Measured power and mode do not supply a recorded power setting.
   await page.goto(site + '/analytics.html'); await page.waitForFunction(() => document.getElementById('sensorConnection')?.textContent.startsWith('Local backend connected'));
-  const measuredCharts = await page.evaluate(() => { const temp = Chart.getChart('sensorTempChart'), mode = Chart.getChart('sensorStateChart'); return { min: temp.scales.y.min, max: temp.scales.y.max, modeLabels: mode.data.datasets.map(item => item.label), modeCounts: mode.data.datasets.map(item => item.data.filter(value => value !== null).length) }; });
-  assert.deepEqual([measuredCharts.min,measuredCharts.max],[0,40]);
-  assert.deepEqual(measuredCharts.modeLabels,['Cold','Dry','Auto','Fan Only','Off (mode)','ON','OFF']);
-  assert.deepEqual(measuredCharts.modeCounts.slice(-2),[0,0]);
-  assert([0,3,4].every(index=>measuredCharts.modeCounts[index]>0));
+  assert.equal(new URL(page.url()).pathname,'/sensor-logs.html');
+  assert(await page.locator('#forecastComparison').isVisible());
   const persistedModes=await (await fetch(api+'/api/monitoring/telemetry?from=2026-10-18T16:00:00Z&to=2026-10-19T16:00:00Z&per_page=100')).json();
-  assert.equal(persistedModes.items.filter(row=>row.operating_mode==='heat').length,5,'Removing Heat from the chart never rewrites recorded operating modes');
-  await page.locator('#sensorFrom').fill('2026-01-01'); await page.locator('#sensorThrough').fill('2026-01-01'); await page.waitForFunction(() => !document.getElementById('sensorRefresh').disabled && !document.getElementById('sensorTempChartEmpty').hidden);
-  assert.deepEqual(await page.evaluate(() => { const chart = Chart.getChart('sensorTempChart'); return [chart.scales.y.min, chart.scales.y.max]; }), [0, 40]);
-  assert(await page.locator('#sensorStateChartEmpty').isVisible());
-  results.push('Temperature chart empty scale 0–40 °C; recorded modes remain visible and ON/OFF points require controller settings');
+  assert.equal(persistedModes.items.filter(row=>row.operating_mode==='heat').length,5);
+  results.push('Legacy Analytics opens energy history and preserves recorded operating modes');
   await page.goto(site + '/sensor-scheduler.html'); await page.waitForURL(site + '/scheduler.html'); await page.waitForFunction(() => document.getElementById('sensorConnection')?.textContent.startsWith('Local backend connected'));
   assert.equal(await page.locator('a.nav-link[href="scheduler.html"]').count(), 1); assert.equal(await page.locator('a.nav-link[href="sensor-scheduler.html"]').count(), 0);
   assert.equal(await page.locator('#schedulerTableBody tr').count(), 1); assert((await page.locator('#schedulerTableBody tr').innerText()).includes('Fixture AC'));
@@ -194,24 +181,37 @@ async function main() {
   await page.reload(); await page.waitForFunction(() => document.querySelector('input[id^="wake-"]')?.value === '22:00'); assert.equal(await page.locator('input[id^="interval-val-"]').inputValue(), '2');
   const configured = await (await fetch(api + '/api/monitoring/devices')).json(); assert.equal(configured.items[0].sensor_schedule.interval_seconds, 120);
   await page.screenshot({ path: path.join(out, 'scheduler-dark.png') }); results.push('Single shared AC Device Scheduler, registered aircon name, monitoring fields, Minutes/Hours units and persisted overnight schedule');
-  await page.goto(site+'/telemetry.html');await page.waitForFunction(()=>!document.getElementById('sensorRefresh').disabled);assert.equal(await page.locator('#sensorCount').innerText(),'1 device');await page.locator('[data-sensor-detail]').click();assert.match(await page.locator('#sensorDialog').innerText(),/22:00/);await page.keyboard.press('Escape');
+  // Daily Logs lists recorded control events. Ambient measurements alone do not populate it.
+  const events=samples.map((sample,index)=>({id:'workspace-remote-'+index,node_id:'workspace-registry',
+    device_id:'esp32s3-001122334455',aircon_id:asset.data.id,observed_at:sample.observed_at,event_type:'IR_RX',
+    detail:{status:'decoded',state:{mode:'cool',power:true}}}));
+  const fixtureFile=path.join(temp,'recorded-remote-events.json');
+  fs.writeFileSync(fixtureFile,JSON.stringify(events));
+  require('node:child_process').execFileSync(path.join(root,'venv/Scripts/python.exe'),['-B','-c',`
+from backend.app import monitoring_service
+import json, sys
+with monitoring_service.connection() as db:
+    db.execute('UPDATE monitor_nodes SET registry_node_id=? WHERE id=?', ('workspace-registry',sys.argv[1]))
+with open(sys.argv[2], encoding='utf-8') as fixture:
+    assert len(monitoring_service.archive_device_events(json.load(fixture))) == 58
+`,registered.id,fixtureFile],{cwd:root,windowsHide:true,env:{...process.env,ECOTRACK_SQLITE_DB_PATH:path.join(temp,'telemetry.db'),ECOTRACK_TELEMETRY_SYNC:'0',ECOTRACK_MONITOR_SYNC:'0'}});
   await page.goto(site + '/sensor-logs.html'); await page.waitForFunction(() => document.getElementById('sensorPageInfo')?.textContent.includes('of 58'));
-  assert.equal(await page.locator('.sensor-forecast-title h1').innerText(), 'AC Energy Forecast');
-  assert.equal(await page.locator('a.nav-link[href="sensor-logs.html"]').innerText(), 'AC Energy Forecast');
-  assert.equal((await page.locator('a.nav-link[href="nodes.html"]').innerText()).trim(), 'Register AC Devices');
+  assert.equal(await page.locator('.sensor-forecast-title h1').innerText(), 'Energy & costs');
+  assert.equal(await page.locator('a.nav-link[href="sensor-logs.html"]').innerText(), 'Energy & costs');
+  assert.equal((await page.locator('a.nav-link[href="nodes.html"]').innerText()).trim(), 'Devices');
   assert.equal(await page.locator('header [data-period]').count(), 3);
   assert.equal(await page.locator('header #sensorSelect, header #sensorFrom, header #sensorTariff, header [data-export]').count(), 5);
   assert.equal(await page.locator('#sensorApp .sensor-periods, #sensorApp .sensor-filters').count(), 0);
-  assert.equal(await page.locator('#kpiEnergyVal').innerText(), '—'); assert.equal(await page.locator('#sensorModelNotice').count(),0); assert.equal(await page.locator('#kpiEnergyTrend').innerText(),'Experimental'); assert.equal(await page.locator('.analytics-glass-card').count(), 7);
-  assert.equal(await page.locator('#sensorLogTable th').count(), 11); assert(await page.getByText('Window Type', { exact: true }).first().isVisible());
+  assert.equal(await page.locator('#kpiEnergyVal').innerText(), '—'); assert.equal(await page.locator('#sensorModelNotice').count(),0); assert.equal(await page.locator('#kpiEnergyTrend').innerText(),'Model output'); assert.equal(await page.locator('.forecast-metric').count(), 4);
+  await page.locator('a[href="#sensorLogTitle"]').click();assert.equal(await page.locator('#sensorLogTable th').count(), 11); assert(await page.getByText('Window Type', { exact: true }).first().isVisible());
   await page.locator('#sensorNext').click(); await page.waitForFunction(() => document.getElementById('sensorPageInfo')?.textContent === '51–58 of 58');
-  assert(await page.getByText('Confirmed ON', { exact: true }).first().isVisible());
+  assert(await page.getByText('COOL', { exact: true }).first().isVisible());
   for (const format of ['pdf', 'xlsx']) { const pending = page.waitForEvent('download'); await page.locator(`[data-export="${format}"]`).click(); const file = await pending; assert.equal(file.suggestedFilename(),`EcoTrack_AC_Energy_Report_2026-10-19.${format}`); const destination = path.join(out, 'fixture-sensor-logs.' + format); await file.saveAs(destination); assert(fs.statSync(destination).size > 300); await page.waitForFunction(() => !document.getElementById('headerExportPdfBtn').disabled); }
   await page.locator('#sensorTariff').click(); await page.locator('#tariffRateInput').fill('13.24'); await page.locator('#saveTariffBtn').click(); assert((await page.locator('#kpiCostRate').innerText()).includes('13.24')); assert((await page.locator('#headerTariffDisplay').innerText()).includes('13.24'));
   await page.locator('#openTopConsumersModalBtn').click();await page.locator('#sensorDialog[open]').waitFor();await page.locator('#sensorConsumerState[data-phase="empty"]').waitFor();assert(await page.locator('#sensorConsumerContent').isHidden());
   assert.equal(await page.locator('#sensorDialog [data-category]').count(),5);assert(await page.locator('[data-consumer-retry]').isVisible());
-  await page.keyboard.press('Escape');assert(await page.locator('#energyTrendEmpty').isVisible());assert(await page.locator('#estimatedCostEmpty').isVisible());
-  await page.screenshot({ path: path.join(out, 'sensor-log-dark.png'), fullPage: true }); results.push('Controller forecast card/chart template, 12 sensor columns, pagination, full filtered PDF/Excel exports and shared tariff');
+  await page.keyboard.press('Escape');await page.locator('a[href="#forecastOverview"]').click();assert(await page.locator('#energyTrendEmpty').isVisible());
+  await page.screenshot({ path: path.join(out, 'sensor-log-dark.png'), fullPage: true }); results.push('Controller forecast card/chart template, 11 device log columns, pagination, full filtered PDF/Excel exports and shared tariff');
   if(process.env.ECOTRACK_QA_ESTIMATES_ONLY==='1'){
     for(const theme of ['dark','light'])for(const width of [1460,390]){
       await page.setViewportSize({width,height:1000});await page.evaluate(theme=>{document.documentElement.classList.toggle('dark',theme==='dark');localStorage.setItem('ecoTrackTheme',theme);},theme);
@@ -222,14 +222,15 @@ async function main() {
     fs.writeFileSync(path.join(out,'nrel-estimate-browser-verification.json'),JSON.stringify({status:'PASS',checks:['Experimental estimate cards, power-feedback runtime, energy/cost charts and ranked consumers','Real filtered PDF/Excel downloads; raw readings Excel only','Dark/light at 1460/390px; no document overflow'],runtime_errors:errors},null,2));
     assert.deepEqual(errors,[]);console.log('PASS focused experimental estimator UI, consumers, exports, themes and responsive layouts');await ctx.close();return;
   }
-  await page.route(api + '/api/monitoring/telemetry?**', route => route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: 'Fixture local sensor storage unavailable' }) }));
-  let unexpectedDownload = false; const onDownload = () => { unexpectedDownload = true; }; page.on('download', onDownload);
-  await page.locator('[data-export="pdf"]').click(); await page.waitForFunction(() => document.getElementById('sensorExportStatus')?.textContent === 'Fixture local sensor storage unavailable');
-  assert.equal(unexpectedDownload, false); assert(await page.locator('#headerExportPdfBtn').isEnabled()); page.off('download', onDownload); await page.unroute(api + '/api/monitoring/telemetry?**');
+  await page.route(api + '/api/monitoring/device-events?**', route => route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: 'Fixture local sensor storage unavailable' }) }));
+  const offlineDownload = page.waitForEvent('download');
+  await page.locator('[data-export="pdf"]').click();
+  assert.equal(await (await offlineDownload).failure(),null,'Blank exports work without event history');
+  assert(await page.locator('#headerExportPdfBtn').isEnabled()); await page.unroute(api + '/api/monitoring/device-events?**');
   const energy=await(await fetch(api+'/api/monitoring/energy')).json();assert.equal(energy.available,false);assert.equal(energy.energy_kwh,null);assert.equal(energy.code,'CONTROL_HISTORY_UNAVAILABLE');const model=await(await fetch(api+'/api/monitoring/energy-model')).json();assert.equal(model.loaded,true);assert.equal(model.model,'extra_trees');results.push('Missing recorded reference inputs preserve unavailable energy; the trained model loads without inventing feedback');
   // Calendar boundaries are tested from real requests, not a duplicated date function.
   const queryDates = [];
-  page.on('request', req => { const url = new URL(req.url()); if (url.pathname === '/api/monitoring/analytics') queryDates.push(url.searchParams); });
+  page.on('request', req => { const url = new URL(req.url()); if (url.pathname === '/api/monitoring/device-events') queryDates.push(url.searchParams); });
   await page.locator('#sensorSelect').selectOption(registered.id); await until(() => queryDates.some(q => q.get('node_id') === registered.id), 'header sensor filter');
   await page.locator('#sensorSelect').selectOption(''); await until(() => queryDates.at(-1) && !queryDates.at(-1).has('node_id'), 'header all sensors filter');
   await page.locator('#sensorFrom').fill('2026-10-19'); await page.locator('[data-period="weekly"]').click(); await until(() => queryDates.some(q => q.get('from') === '2026-10-18T16:00:00.000Z' && q.get('to') === '2026-10-25T16:00:00.000Z'), 'Monday week boundary');
@@ -257,10 +258,10 @@ async function main() {
   const offline=await context(1460,'dark',{blackhole:true}),offlinePage=await offline.newPage();await offlinePage.goto(site+'/sensor-logs.html',{waitUntil:'domcontentloaded'});await offlinePage.waitForFunction(()=>document.getElementById('sensorConnection')?.textContent.startsWith('Local backend connected'));results.push('Local logs remain usable while cloud requests hang');await offline.close();
   for (const width of [1460, 390]) for (const theme of ['dark', 'light']) {
     const visual = await context(width, theme), p = await visual.newPage(); p.on('pageerror', failure => errors.push(failure.message));
-    for (const file of ['profile.html#device-mode', 'analytics.html', 'telemetry.html', 'sensor-logs.html']) {
+    for (const file of ['profile.html#device-mode', 'analytics.html', 'sensor-logs.html']) {
       await p.goto(site + '/' + file); if (file !== 'profile.html#device-mode') await p.waitForFunction(() => document.getElementById('sensorConnection')?.textContent.startsWith('Local backend connected'));
       await p.waitForFunction(() => Number(getComputedStyle(document.querySelector('main')).opacity) > .99);
-      if (file === 'analytics.html') { assert.equal(await p.locator('.sensor-quicklinks, #sensorApp .sensor-filters').count(), 0); assert.equal(await p.locator('header #sensorSelect, header #sensorFrom, header #sensorThrough').count(), 3); }
+      if (file === 'analytics.html') assert.equal(new URL(p.url()).pathname,'/sensor-logs.html');
       if (file !== 'profile.html#device-mode') {
         const id = file === 'sensor-scheduler.html' ? 'schedulerRefresh' : 'sensorRefresh';
         const refresh = p.locator('#' + id); assert.equal((await refresh.innerText()).trim(), ''); assert(await refresh.getAttribute('aria-label'));
@@ -271,8 +272,9 @@ async function main() {
       assert.equal(await p.evaluate(() => document.documentElement.scrollWidth > innerWidth), false, `${file} overflow at ${width}`);
       assert.equal(await p.evaluate(() => { const content = document.querySelector('.sensor-content'); return Boolean(content && content.scrollWidth > content.clientWidth + 1); }), false, `${file} content overflow at ${width}`);
       if (width === 390) { await p.locator('#sidebar').waitFor({ state: 'attached' }); const menu = p.locator(file === 'profile.html#device-mode' ? '#profileModeMenu' : '#sensorMenu'); await menu.click(); await p.locator('a[href="profile.html"].nav-link').waitFor({ state: 'visible' }); assert(await p.locator('a[href="profile.html"].nav-link').isVisible(), `${file} drawer ${theme}`); await p.keyboard.press('Escape'); assert.equal(await menu.getAttribute('aria-expanded'), 'false'); }
-      if (file === 'profile.html#device-mode' || file === 'sensor-logs.html' || file === 'telemetry.html' || file === 'analytics.html') await p.screenshot({ path: path.join(out, `${file.replace('.html#device-mode', '-device-mode').replace('.html', '')}-${width}-${theme}.png`) });
+      if (file === 'profile.html#device-mode' || file === 'sensor-logs.html' || file === 'analytics.html') await p.screenshot({ path: path.join(out, `${file.replace('.html#device-mode', '-device-mode').replace('.html', '')}-${width}-${theme}.png`) });
       if (file === 'sensor-logs.html') {
+        await p.locator('#historyFilters').evaluate(el=>el.open=true);
         const sensorControl = p.locator('[data-select-id="sensorSelect"]'); await sensorControl.waitFor(); assert((await sensorControl.boundingBox()).width > 100);
         const fields = await p.locator('.sensor-forecast-field').evaluateAll(fields => fields.map(field => { const r=field.getBoundingClientRect(); return {x:r.x,y:r.y,right:r.right,bottom:r.bottom}; }));
         for (let i=1;i<fields.length;i++) assert(fields[i].y >= fields[i-1].bottom-1 || fields[i].x >= fields[i-1].right-1, 'Forecast filter groups must not overlap');
@@ -285,7 +287,7 @@ async function main() {
     }
     await visual.close();
   }
-  results.push('Five screens at desktop/mobile in dark/light; no document overflow; keyboard navigation drawer');
+  results.push('Workspace screens at desktop/mobile in dark/light; no document overflow; keyboard navigation drawer');
   assert.deepEqual(errors, []);
   fs.writeFileSync(path.join(out, 'browser-verification.json'), JSON.stringify({ status: 'PASS', scenarios: results, runtime_errors: errors, live_external_requests: 0 }, null, 2));
   results.forEach(result => console.log('PASS ' + result)); await ctx.close();

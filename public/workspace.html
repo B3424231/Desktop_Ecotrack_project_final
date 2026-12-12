@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Workspace | EcoTrack</title>
+  <link rel="stylesheet" href="styles.css">
+  <script src="./vendor/tailwindcss.js"></script>
+</head>
+<body class="min-h-screen bg-slate-950 text-slate-100 px-5 py-12">
+  <main id="workspace-access" data-workspace-page="true" class="mx-auto max-w-xl rounded-2xl border border-slate-700 bg-slate-900 p-7">
+    <div class="flex flex-wrap items-start justify-between gap-4">
+      <div>
+        <h1 data-workspace-name class="text-2xl font-bold">EcoTrack workspace</h1>
+        <p data-workspace-account class="mt-1 text-sm text-slate-300"></p>
+      </div>
+      <button type="button" id="workspace-sign-out" class="rounded-lg border border-slate-500 px-3 py-2 text-sm">Sign out</button>
+    </div>
+    <p class="mt-5 text-sm text-slate-300">This workspace has no devices or activity. Location, equipment, and staff setup are unavailable here.</p>
+    <form hidden class="mt-6">
+      <label for="workspace-invite-email" class="block text-sm font-semibold">Invite another administrator</label>
+      <div class="mt-2 flex flex-wrap gap-2">
+        <input id="workspace-invite-email" name="email" type="email" required maxlength="254" placeholder="name@example.com" class="flex-1 rounded-lg border border-slate-600 bg-slate-950 px-3 py-2 text-sm">
+        <button class="rounded-lg bg-teal-400 px-4 py-2 text-sm font-semibold text-slate-950">Create invitation</button>
+      </div>
+    </form>
+    <p role="status" class="mt-3 text-sm text-slate-300"></p>
+    <label hidden data-workspace-receipt class="text-sm">Invitation code
+      <input readonly class="mt-1 w-full rounded-lg border border-slate-600 bg-slate-950 px-3 py-2 font-mono text-sm">
+    </label>
+  </main>
+  <script src="./js/supabase.umd.js"></script>
+  <script src="./js/supabase-client.js"></script>
+  <script src="./js/workspace-access.js"></script>
+</body>
+</html>

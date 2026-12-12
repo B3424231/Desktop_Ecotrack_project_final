@@ -39,7 +39,7 @@
     const match = /^(\d\d):(\d\d)/.exec(draft.local_time || '');
     if (match) { const h=Number(match[1]); when += ` at ${h%12 || 12}:${match[2]} ${h<12?'AM':'PM'}`; }
     const state=draft.intent?.state || {}, parts=[draft.action==='turn_off'?'Off':draft.action==='change_settings'?'Change settings':'On'];
-    if (draft.action !== 'turn_off') { if(state.mode) parts.push(title(state.mode)); if(state.temp != null) parts.push(`${state.temp} C`); if(state.fan) parts.push(`${title(state.fan)} fan`); }
+    if (draft.action !== 'turn_off') { if(state.mode) parts.push(title(state.mode)); if(state.temp != null) parts.push(`${state.temp} °C`); if(state.fan) parts.push(`${title(state.fan)} fan`); }
     return [when,...parts].filter(Boolean).join(' - ');
   }
   function profileFor(binding) { return binding.profile || {}; }
@@ -48,6 +48,20 @@
     if (!engine?.registry || !profile || typeof profile !== 'object') return null;
     const resolved=engine.registry.resolve(profile);
     return resolved?.can_transmit && !resolved.power_toggle ? {engine,resolved,profile} : null;
+  }
+  function showPresetError(element, error, binding) {
+    const match = /^Disable or verify ([a-z_ ]+) using manual control before enabling this preset\.?$/i.exec(error.message || '');
+    if (!match || !binding) {
+      element.textContent = error.message || 'Request failed.';
+      return;
+    }
+    const feature = match[1].replace(/_/g,' ');
+    element.textContent = 'To enable this schedule, switch '+feature+' off in AC control, then try again. ';
+    const link = document.createElement('a');
+    const device = binding.profile?.asset_tag || binding.aircon_id;
+    link.href = 'control.html?id='+encodeURIComponent(device);
+    link.textContent = 'Open AC control';
+    element.append(link);
   }
   function openEditor({binding,schedule,onSaved,onUnconfirmed}) {
     const pinned=structuredClone(binding), cap=capabilities(pinned), prior=document.activeElement;
@@ -60,7 +74,7 @@
       const options=(items,value) => items.map(x=>`<option value="${escape(x)}" ${String(x)===String(value)?'selected':''}>${escape(title(x))}</option>`).join('');
       const action=existing.action || 'turn_on';
       const initialMode=modes.includes(initial.mode) ? initial.mode : modes.find(m=>cap.engine.getControlTemperatureRange(cap.profile,m)?.values.length) || modes[0];
-      overlay.innerHTML=`<section class="acs-dialog" role="dialog" aria-modal="true" aria-labelledby="acs-title"><div class="acs-dialog-head"><h2 id="acs-title">${schedule?'Edit schedule':'Add schedule'}</h2><button type="button" data-close aria-label="Close">×</button></div><div class="acs-device"><strong>${escape(deviceLabel(pinned.device_name || pinned.device_id))}</strong><br><span>${escape(pinned.aircon_name || pinned.aircon_id)}</span></div><form><label>Repeat</label><div class="acs-days">${days.map((d,i)=>`<button type="button" data-day="${i+1}" aria-label="${['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'][i]}" aria-pressed="${selected.has(i+1)}">${d}</button>`).join('')}</div><label for="acs-time">Time <small>UTC+08:00</small></label><input id="acs-time" type="time" required value="${escape((existing.local_time || '08:00').slice(0,5))}"><label>Action</label><div class="acs-actions">${[['turn_on','Turn on'],['turn_off','Turn off'],['change_settings','Change settings']].map(([v,l])=>`<label><input type="radio" name="action" value="${v}" ${v===action?'checked':''}>${l}</label>`).join('')}</div><div data-settings><div class="acs-fields"><label>Mode<select name="mode">${options(modes,initialMode)}</select></label><label>Temperature<select name="temp"></select></label><label>Fan speed<select name="fan">${options(fans,initial.fan)}</select></label></div><details data-special-functions><summary>Special functions</summary><p>Only verified repeat-safe functions are available.</p><div data-specials></div><p data-special-note hidden>Choose an On or Off value for each special function before enabling.</p></details></div><label class="acs-enable"><input type="checkbox" name="enabled" ${existing.enabled===false?'':'checked'}> Enable schedule</label><p class="acs-hours-note" hidden>Device hours need review. <a href="scheduler.html?room=${encodeURIComponent(pinned.room_id || '')}">Review device hours</a></p><div class="acs-preview" aria-live="polite"></div><p class="acs-note">Starts at the next scheduled time.</p><p class="acs-error" role="alert"></p><footer><button type="button" data-close>Cancel</button><button type="submit" class="acs-primary">Save schedule</button></footer></form></section>`;
+      overlay.innerHTML=`<section class="acs-dialog" role="dialog" aria-modal="true" aria-labelledby="acs-title"><div class="acs-dialog-head"><h2 id="acs-title">${schedule?'Edit schedule':'Add schedule'}</h2><button type="button" data-close aria-label="Close">×</button></div><div class="acs-device"><strong>${escape(deviceLabel(pinned.device_name || pinned.device_id))}</strong><br><span>${escape(pinned.aircon_name || pinned.aircon_id)}</span></div><form><label>Repeat</label><div class="acs-days">${days.map((d,i)=>`<button type="button" data-day="${i+1}" aria-label="${['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'][i]}" aria-pressed="${selected.has(i+1)}">${d}</button>`).join('')}</div><label for="acs-time">Time <small>UTC+08:00</small></label><input id="acs-time" type="time" required value="${escape((existing.local_time || '08:00').slice(0,5))}"><label>Action</label><div class="acs-actions">${[['turn_on','Turn on'],['turn_off','Turn off'],['change_settings','Change settings']].map(([v,l])=>`<label><input type="radio" name="action" value="${v}" ${v===action?'checked':''}>${l}</label>`).join('')}</div><div data-settings><div class="acs-fields"><label>Mode<select name="mode">${options(modes,initialMode)}</select></label><label>Temperature<select name="temp"></select></label><label>Fan speed<select name="fan">${options(fans,initial.fan)}</select></label></div><details data-special-functions><summary>Special functions</summary><p>Only verified repeat-safe functions are available.</p><div data-specials></div><p data-special-note hidden>Choose an On or Off value for each special function before enabling.</p></details></div><label class="acs-enable"><input type="checkbox" name="enabled" ${existing.enabled===false?'':'checked'}> Enable schedule</label><p class="acs-hours-note" hidden>The selected time falls outside the controller reporting hours or the hours are unknown. <a href="scheduler.html?room=${encodeURIComponent(pinned.room_id || '')}">Review reporting hours</a></p><div class="acs-preview" aria-live="polite"></div><p class="acs-note">Starts at the next scheduled time.</p><p class="acs-error" role="alert"></p><footer><button type="button" data-close>Cancel</button><button type="submit" class="acs-primary">Save schedule</button></footer></form></section>`;
       document.body.appendChild(overlay);
       const form=overlay.querySelector('form'), mode=form.elements.mode, temp=form.elements.temp, fan=form.elements.fan, error=overlay.querySelector('.acs-error');
       // A special function must explicitly declare absolute repeat-safe encoding and have a known value.
@@ -80,40 +94,99 @@
       document.addEventListener('keydown',key); overlay.querySelectorAll('[data-close]').forEach(b=>b.addEventListener('click',()=>close(null)));
       overlay.querySelectorAll('[data-day]').forEach(b=>b.addEventListener('click',()=>{const n=Number(b.dataset.day); selected.has(n)?selected.delete(n):selected.add(n);b.setAttribute('aria-pressed',String(selected.has(n)));update();}));
       mode.addEventListener('change',()=>{temperatures(temp.value || retainedTemp);update();});temp.addEventListener('change',()=>{retainedTemp=Number(temp.value);}); form.addEventListener('input',update); form.addEventListener('change',update);
-      form.addEventListener('submit',async e=>{e.preventDefault(); if(pending || unconfirmed)return; const d=draft(); error.textContent=''; if(!cap){error.textContent='This device needs a supported exact AC profile before scheduling.';return;} if(!d.weekdays.length || !d.local_time){error.textContent='Choose at least one day and a time.';return;} if(d.enabled && d.action!=='turn_off' && [...overlay.querySelectorAll('[data-special]')].some(el=>!el.value)){overlay.querySelector('[data-special-functions]').open=true;error.textContent='Choose On or Off for each special function.';return;} if(!Number.isInteger(d.intent.state.temp) || (!temp.disabled && !cap.engine.validateControlTemperature(cap.profile,d.intent.state.temp,d.intent.state.mode)) || !cap.engine.registry.validateState(cap.profile,d.intent.state).valid){error.textContent='Review the supported mode, whole-degree temperature and fan settings.';return;} pending=true; form.querySelector('[type=submit]').disabled=true; try {const result=await save(d,existing.version ?? null); pending=false; onSaved?.(result); close(result);} catch(err){pending=false; unconfirmed=err.code==='SCHEDULE_UNCONFIRMED'; form.querySelector('[type=submit]').disabled=unconfirmed;error.textContent=err.message || 'Could not save schedule.';if(unconfirmed)onUnconfirmed?.(err);} });
+      form.addEventListener('submit',async e=>{e.preventDefault(); if(pending || unconfirmed)return; const d=draft(); error.textContent=''; if(!cap){error.textContent='This device needs a supported exact AC profile before scheduling.';return;} if(!d.weekdays.length || !d.local_time){error.textContent='Choose at least one day and a time.';return;} if(d.enabled && d.action!=='turn_off' && [...overlay.querySelectorAll('[data-special]')].some(el=>!el.value)){overlay.querySelector('[data-special-functions]').open=true;error.textContent='Choose On or Off for each special function.';return;} if(!Number.isInteger(d.intent.state.temp) || (!temp.disabled && !cap.engine.validateControlTemperature(cap.profile,d.intent.state.temp,d.intent.state.mode)) || !cap.engine.registry.validateState(cap.profile,d.intent.state).valid){error.textContent='Review the supported mode, whole-degree temperature and fan settings.';return;} pending=true; form.querySelector('[type=submit]').disabled=true; try {const result=await save(d,existing.version ?? null); pending=false; onSaved?.(result); close(result);} catch(err){pending=false; unconfirmed=err.code==='SCHEDULE_UNCONFIRMED'; form.querySelector('[type=submit]').disabled=unconfirmed;showPresetError(error,err,pinned);if(unconfirmed)onUnconfirmed?.(err);} });
       update(); overlay.querySelector('[data-close]').focus();
     });
+  }
+  const activityDate = new Intl.DateTimeFormat('en-SG', {
+    timeZone: 'Asia/Manila', dateStyle: 'medium', timeStyle: 'short',
+  });
+  function activityTime(value) {
+    const timestamp = Date.parse(value);
+    return Number.isFinite(timestamp)
+      ? '<time datetime="' + escape(value) + '">' + escape(activityDate.format(timestamp)) + ' UTC+08:00</time>'
+      : 'Time unavailable';
+  }
+  function scheduleRow(schedule, device) {
+    const [when, ...action] = summarize(schedule).split(' - ');
+    const id = escape(schedule.id);
+    return `<tr>
+      <td data-label="Device"><strong>${escape(deviceLabel(device?.device_name || device?.device_id))}</strong><br><small>${escape(device?.aircon_name || device?.aircon_id)}</small></td>
+      <td data-label="When">${escape(when)}</td>
+      <td data-label="Action">${escape(action.join(' · '))}</td>
+      <td data-label="Status"><label><input type="checkbox" data-enabled="${id}" ${schedule.enabled ? 'checked' : ''}> <span>${schedule.enabled ? 'Enabled' : 'Disabled'}</span></label><div class="acs-row-error" role="alert"></div></td>
+      <td class="acs-menu-cell">
+        <details class="acs-menu">
+          <summary data-actions="${id}" aria-label="Schedule actions">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/>
+            </svg>
+          </summary>
+          <div class="acs-menu-actions">
+            <button type="button" data-edit="${id}">Edit</button>
+            <button type="button" data-archive="${id}">Archive</button>
+          </div>
+        </details>
+      </td>
+    </tr>`;
   }
   function mountManager(container, context={}) {
     let renderPending=false;
     let mutationUnconfirmed=false;
     let seq=0, destroyed=false, data=null, room=context.roomId || null, node=context.nodeId || null, selected='', page=1, deepLinkHandled=false;
+    let renderedMarkup=null, renderedActivity=null, refreshError=null, contextPending=false;
     const pageSize=10;
-    async function refresh(quiet=false) {
+    async function refresh() {
       const current=++seq;
-      if(!quiet)container.innerHTML='<p role="status">Loading command schedules…</p>';
+      if (!data) container.innerHTML='<p role="status">Loading command schedules…</p>';
       try {
         const result=await list(node);
         if(destroyed || current!==seq)return;
-        if(mutationUnconfirmed && (!Array.isArray(result.devices) || !Array.isArray(result.schedules) || !Array.isArray(result.automation))) {
-          throw new Error('Schedules could not be reconciled. Refresh schedules before making another change.');
+        if (![result.devices, result.schedules, result.automation, result.runs].every(Array.isArray)) {
+          throw new Error(mutationUnconfirmed
+            ? 'Schedules could not be reconciled. Refresh schedules before making another change.'
+            : 'Command schedule data is incomplete. Try refreshing.');
         }
-        const changed=JSON.stringify([data?.devices,data?.schedules,data?.automation]) !==
-          JSON.stringify([result.devices,result.schedules,result.automation]);
         data=result;
-        renderPending=renderPending || !quiet || changed || mutationUnconfirmed;
+        contextPending=false;
+        container.removeAttribute('aria-busy');
+        if (refreshError) {
+          const error=container.querySelector('.acs-error');
+          if (error?.textContent===refreshError) error.textContent='';
+          refreshError=null;
+        }
+        if (mutationUnconfirmed) renderedMarkup=null;
         mutationUnconfirmed=false;
-        if(renderPending && !document.querySelector('.acs-overlay')){render();renderPending=false;}
-        else updateStatus();
+        updateView();
       } catch(error) {
         if(!destroyed && current===seq) {
-          if(quiet && data)showError(error);
-          else container.innerHTML=`<p class="acs-error" role="alert">${escape(error.message)}</p><button type="button" data-retry>Try again</button>`;
+          container.removeAttribute('aria-busy');
+          if(data) {
+            refreshError=error.message || 'Request failed.';
+            showError(error);
+          } else {
+            container.innerHTML='<p class="acs-error" role="alert">'+escape(error.message)+'</p><button type="button" data-retry>Try again</button>';
+          }
         }
       }
     }
+    function updateView() {
+      if (!data || contextPending) return;
+      renderPending=Boolean(document.querySelector('.acs-overlay'));
+      if (renderPending) updateStatus();
+      else render();
+    }
     function healthText() {const h=data?.health || {},t=Date.parse(h.last_tick_at);return h.available===true && Number.isFinite(t) && Date.now()-t<120000?'UTC+08:00':'Scheduling unavailable: scheduler health is missing or stale.';}
-    function activityMarkup() {return (data?.runs || []).filter(r=>node ? String(r.node_id)===String(node) : room && String(r.room_id)===String(room)).map(r=>`<p><strong>${escape(title(r.status))}</strong> · ${escape(deviceLabel(r.device_name || ''))} · ${escape(r.scheduled_at || '')}${r.reason?' · '+escape(r.reason):''}</p>`).join('') || '<p>No recent activity.</p>';}
+    function activityMarkup() {
+      const runs=data.runs.filter(run=>node ? String(run.node_id)===String(node) : room && String(run.room_id)===String(room));
+      return runs.map(run=>{
+        const transmitted=run.status==='sent';
+        const label=transmitted ? 'IR transmitted' : title(run.status);
+        const reason=!transmitted && run.reason ? ' · '+escape(run.reason) : '';
+        return '<p><strong>'+escape(label)+'</strong> · '+escape(deviceLabel(run.device_name || ''))+' · '+
+          activityTime(run.scheduled_at)+reason+'</p>';
+      }).join('') || '<p>No recent activity.</p>';
+    }
     function eligibleDevices() {
       const registered=context.getRegisteredDevices?.(room,node) || [];
       return (data?.devices || []).filter(device => {
@@ -126,16 +199,17 @@
     function updateStatus() {
       const health=container.querySelector('.acs-health');
       const activity=container.querySelector('[data-activity-rows]');
-      if(health)health.textContent=healthText();
-      if(activity)activity.innerHTML=activityMarkup();
-      const devices=eligibleDevices();
-      const add=container.querySelector('[data-add]');
-      if(add)add.disabled=mutationUnconfirmed || !devices.some(device=>JSON.stringify([device.node_id,device.aircon_id])===selected);
-      container.querySelectorAll('[data-auto]').forEach(input=>{
-        input.disabled=mutationUnconfirmed || !devices.some(device=>JSON.stringify([device.node_id,device.aircon_id])===input.dataset.auto);
-      });
+      const healthMessage=healthText();
+      if (health && health.textContent!==healthMessage) health.textContent=healthMessage;
+      if (activity) {
+        const markup=activityMarkup();
+        if (markup!==renderedActivity) {
+          activity.innerHTML=markup;
+          renderedActivity=markup;
+        }
+      }
       if(mutationUnconfirmed) {
-        container.querySelectorAll('[data-enabled],[data-edit],[data-archive]').forEach(element=>{element.disabled=true;});
+        container.querySelectorAll('[data-add],[data-auto],[data-enabled],[data-edit],[data-archive]').forEach(element=>{element.disabled=true;});
         showError(new Error('A previous change could not be confirmed. Refresh schedules before making another change.'));
         if(!container.querySelector('[data-reconcile]')) {
           const retry=document.createElement('button');
@@ -156,7 +230,7 @@
     function edit(binding,schedule) {
       if(mutationUnconfirmed || destroyed)return;
       openEditor({binding,schedule,onSaved:()=>refresh(),onUnconfirmed:handleMutationError}).then(()=>{
-        if(renderPending && !destroyed && !document.querySelector('.acs-overlay')){render();renderPending=false;}
+        if (renderPending && !destroyed) updateView();
       });
     }
     function render() {
@@ -165,8 +239,13 @@
       const focusData=focused ? {...focused.dataset} : null;
       const activityFocused=focused?.matches('.acs-activity > summary');
       const activityOpen=container.querySelector('.acs-activity')?.open || false;
+      const openMenus=new Set([...container.querySelectorAll('.acs-menu[open] summary')].map(summary=>summary.dataset.actions));
+      const bodyTop=container.querySelector('.acs-command-body')?.scrollTop || 0;
+      const previousTable=container.querySelector('.acs-table-wrap');
+      const tableLeft=previousTable?.scrollLeft || 0;
+      const tableTop=previousTable?.scrollTop || 0;
+      const scrollTop=container.scrollTop;
       const registered=context.getRegisteredDevices?.(room,node) || [];
-      const registrationFor=d=>registered.find(r=>String(r.pb_id || r.id)===String(d.node_id));
       // Only the server's validated bindings can enable command actions. Registry
       // rows explain why a real device is absent without inventing an IR binding.
       const devices=eligibleDevices();
@@ -176,31 +255,79 @@
         return {name:deviceLabel(name),aircon:r.ac_name,reason,detail};
       });
       const unavailableOptions=unavailable.map((d,i)=>`<option value="" disabled ${!devices.length && i===0?'selected':''}>${escape(d.name)}${d.aircon?' - '+escape(d.aircon):''} - ${escape(d.reason)}</option>`).join('');
-      const emptyMessage=unavailable.length ? `<strong>No devices are ready for command schedules.</strong>${unavailable.map(d=>`<p>${escape(d.name)} ${escape(d.detail)}</p>`).join('')}` : '<strong>No AC devices in this room</strong><p>Select a room with a controllable AC device.</p><a href="aircons.html">Manage AC Devices</a>';
+      const emptyMessage=unavailable.length ? `<strong>No devices are ready for command schedules.</strong>${unavailable.map(d=>`<p>${escape(d.name)} ${escape(d.detail)}</p>`).join('')}` : '<strong>No AC controllers in this room</strong><p>Select a room with a controller that can send AC commands.</p><a href="nodes.html">Manage AC Controllers</a>';
       if(!devices.some(d=>JSON.stringify([d.node_id,d.aircon_id])===selected)) selected=devices.length ? JSON.stringify([devices[0].node_id,devices[0].aircon_id]) : '';
       const visible=(data.schedules || []).filter(s=>devices.some(d=>d.node_id===s.node_id && d.aircon_id===s.aircon_id) && !s.archived_at);
       const max=Math.max(1,Math.ceil(visible.length/pageSize)); page=Math.min(page,max);
-      const healthMessage=healthText();
-      container.innerHTML=`<div class="acs-toolbar"><div class="acs-device-field"><label for="acs-binding">AC device</label><select id="acs-binding" ${devices.length?'':'disabled'}>${devices.map(d=>`<option value="${escape(JSON.stringify([d.node_id,d.aircon_id]))}" ${JSON.stringify([d.node_id,d.aircon_id])===selected?'selected':''}>${escape(deviceLabel(d.device_name || d.device_id))} · ${escape(d.aircon_name || d.aircon_id)}</option>`).join('') + unavailableOptions || '<option value="">No AC devices in this room</option>'}</select></div><button type="button" class="acs-primary" data-add ${devices.length?'':'disabled'}>+ Add schedule</button></div><p class="acs-health" role="status">${healthMessage}</p><div class="acs-table-wrap" tabindex="0" role="region" aria-label="Command schedules"><table class="acs-table"><thead><tr><th>Device</th><th>When</th><th>Action</th><th>Enabled</th><th><span class="acs-sr">Actions</span></th></tr></thead><tbody>${visible.slice((page-1)*pageSize,page*pageSize).map(s=>{const d=devices.find(x=>x.node_id===s.node_id&&x.aircon_id===s.aircon_id);const parts=summarize(s).split(' - ');return `<tr><td><strong>${escape(deviceLabel(d?.device_name || d?.device_id))}</strong><br><small>${escape(d?.aircon_name || d?.aircon_id)}</small></td><td>${escape(parts.shift())}</td><td>${escape(parts.join(' · '))}</td><td><label><input type="checkbox" data-enabled="${escape(s.id)}" ${s.enabled?'checked':''}> Enabled</label></td><td><details class="acs-menu"><summary aria-label="Schedule actions">⋮</summary><button type="button" data-edit="${escape(s.id)}">Edit</button><button type="button" data-archive="${escape(s.id)}">Archive</button></details></td></tr>`;}).join('') || `<tr><td class="acs-empty" colspan="5"><div>${devices.length?'<strong>No command schedules yet.</strong>':emptyMessage}</div></td></tr>`}</tbody></table></div><div class="acs-automation">${devices.map(d=>{const a=(data.automation || []).find(x=>x.node_id===d.node_id && x.aircon_id===d.aircon_id);return `<label><input type="checkbox" data-auto="${escape(JSON.stringify([d.node_id,d.aircon_id]))}" ${a?.enabled?'checked':''}> Automation for ${escape(deviceLabel(d.device_name || d.device_id))}</label>`;}).join('')}</div><details class="acs-activity"><summary>Recent activity</summary><div data-activity-rows>${activityMarkup()}</div></details><div class="acs-pagination"><span>Showing ${visible.length} schedules</span><span><button type="button" data-page="-1" ${page===1?'disabled':''}>Previous</button> Page ${page} of ${max} <button type="button" data-page="1" ${page===max?'disabled':''}>Next</button></span></div><p class="acs-error" role="alert"></p>`;
+      const markup=`<div class="acs-toolbar"><div class="acs-device-field"><label for="acs-binding">AC controller</label><select id="acs-binding" ${devices.length?'':'disabled'}>${devices.map(d=>`<option value="${escape(JSON.stringify([d.node_id,d.aircon_id]))}">${escape(deviceLabel(d.device_name || d.device_id))} · ${escape(d.aircon_name || d.aircon_id)}</option>`).join('') + unavailableOptions || '<option value="">No AC controllers in this room</option>'}</select></div><button type="button" class="acs-primary" data-add ${devices.length?'':'disabled'}>Add AC action</button></div><div class="acs-command-body"><p class="acs-health" role="status"></p><div class="acs-table-wrap" tabindex="0" role="region" aria-label="Command schedules"><table class="acs-table"><thead><tr><th>Device</th><th>When</th><th>Action</th><th>Status</th><th><span class="acs-sr">Actions</span></th></tr></thead><tbody>${visible.slice((page-1)*pageSize,page*pageSize).map(schedule=>scheduleRow(schedule,devices.find(device=>device.node_id===schedule.node_id && device.aircon_id===schedule.aircon_id))).join('') || `<tr><td class="acs-empty" colspan="5"><div>${devices.length?'<strong>No command schedules yet.</strong>':emptyMessage}</div></td></tr>`}</tbody></table></div><div class="acs-automation">${devices.map(d=>{const a=(data.automation || []).find(x=>x.node_id===d.node_id && x.aircon_id===d.aircon_id);return `<label><input type="checkbox" data-auto="${escape(JSON.stringify([d.node_id,d.aircon_id]))}" ${a?.enabled?'checked':''}> Automation for ${escape(deviceLabel(d.device_name || d.device_id))}</label>`;}).join('')}</div><details class="acs-activity"><summary>Recent activity</summary><div data-activity-rows></div></details><div class="acs-pagination"><span>${visible.length} scheduled action${visible.length===1?'':'s'}</span><span ${max===1?'hidden':''}><button type="button" data-page="-1" ${page===1?'disabled':''}>Previous</button> Page ${page} of ${max} <button type="button" data-page="1" ${page===max?'disabled':''}>Next</button></span></div><p class="acs-error" role="alert"></p></div>`;
+      // A heartbeat or receipt may change the response without changing any visible controls.
+      if (markup===renderedMarkup) {
+        updateStatus();
+        return;
+      }
+      renderedMarkup=markup;
+      renderedActivity=null;
+      container.innerHTML=markup;
+      if (selected) container.querySelector('#acs-binding').value=selected;
       container.querySelector('.acs-activity').open=activityOpen;
-      if(activityFocused)container.querySelector('.acs-activity > summary')?.focus();
+      container.querySelectorAll('.acs-menu summary').forEach(summary=>{
+        if (openMenus.has(summary.dataset.actions)) summary.parentElement.open=true;
+      });
+      const table=container.querySelector('.acs-table-wrap');
+      container.querySelector('.acs-command-body').scrollTop=bodyTop;
+      table.scrollLeft=tableLeft;
+      table.scrollTop=tableTop;
+      if(activityFocused)container.querySelector('.acs-activity > summary')?.focus({preventScroll:true});
       else if(focusId)container.querySelectorAll('[id]').forEach(element=>{
-        if(element.id===focusId)element.focus();
+        if(element.id===focusId)element.focus({preventScroll:true});
       });
       else if(focusData && Object.keys(focusData).length) {
         const element=[...container.querySelectorAll('button,input,summary')].find(candidate=>
           Object.entries(focusData).every(([key,value])=>candidate.dataset[key]===value));
-        element?.focus();
+        element?.focus({preventScroll:true});
       }
       updateStatus();
+      container.scrollTop=scrollTop;
       const params=new URLSearchParams(root.location.search); const target=params.get('schedule'); if(target && !deepLinkHandled){const item=visible.find(s=>s.id===target); const binding=item&&devices.find(d=>d.node_id===item.node_id&&d.aircon_id===item.aircon_id); if(binding && !mutationUnconfirmed){deepLinkHandled=true;edit(binding,item);}}
     }
     function showError(err){const el=container.querySelector('.acs-error');if(el)el.textContent=err.message || 'Request failed.';}
-    container.addEventListener('change',async e=>{if(e.target.id==='acs-binding'){selected=e.target.value;return;}if(mutationUnconfirmed){updateStatus();return;} const key=e.target.dataset.enabled; if(key){const s=data.schedules.find(x=>x.id===key);e.target.disabled=true;try{await save(Object.fromEntries(['id','name','node_id','aircon_id','device_id','weekdays','local_time','timezone','action','intent','enabled'].map(k=>[k,k==='enabled'?e.target.checked:s[k]])),s.version);await refresh();}catch(err){e.target.checked=!e.target.checked;e.target.disabled=false;handleMutationError(err);}return;} const auto=e.target.dataset.auto;if(auto){const binding=eligibleDevices().find(d=>JSON.stringify([d.node_id,d.aircon_id])===auto);if(!binding){e.target.disabled=true;showError(new Error('This device is no longer available. Refresh schedules.'));return;}const a=(data.automation || []).find(x=>x.node_id===binding.node_id&&x.aircon_id===binding.aircon_id);e.target.disabled=true;try{await setAutomation(binding,e.target.checked,a?.version);await refresh();}catch(err){e.target.checked=!e.target.checked;e.target.disabled=false;handleMutationError(err);}} });
-    container.addEventListener('click',async e=>{const b=e.target.closest('button');if(!b)return;if(b.hasAttribute('data-retry') || b.hasAttribute('data-reconcile'))return refresh();if(b.hasAttribute('data-page')){page+=Number(b.dataset.page);return render();}if(mutationUnconfirmed){updateStatus();return;} if(b.hasAttribute('data-add')){const binding=eligibleDevices().find(d=>JSON.stringify([d.node_id,d.aircon_id])===selected);if(binding)edit(binding);else{b.disabled=true;showError(new Error('This device is no longer available. Refresh schedules.'));}return;} const id=b.dataset.edit || b.dataset.archive;const s=(data?.schedules || []).find(x=>x.id===id);if(!s)return;const binding=data.devices.find(d=>d.node_id===s.node_id&&d.aircon_id===s.aircon_id);if(b.dataset.edit && binding)edit(binding,s);if(b.dataset.archive){b.disabled=true;try{await archive(s.id,s.version);await refresh();}catch(err){b.disabled=false;handleMutationError(err);}} });
+    container.addEventListener('change',async e=>{if(contextPending){if(e.target.type==='checkbox')e.target.checked=!e.target.checked;return;}if(e.target.id==='acs-binding'){selected=e.target.value;return;}if(mutationUnconfirmed){updateStatus();return;} const key=e.target.dataset.enabled; if(key){const s=data.schedules.find(x=>x.id===key);const rowError=e.target.closest('td').querySelector('.acs-row-error');
+      rowError.textContent='';e.target.disabled=true;try{await save(Object.fromEntries(['id','name','node_id','aircon_id','device_id','weekdays','local_time','timezone','action','intent','enabled'].map(k=>[k,k==='enabled'?e.target.checked:s[k]])),s.version);await refresh();}catch(err){
+        e.target.checked=s.enabled;e.target.disabled=false;
+        if(err.code==='SCHEDULE_UNCONFIRMED')handleMutationError(err);
+        else showPresetError(rowError,err,eligibleDevices().find(device=>device.node_id===s.node_id && device.aircon_id===s.aircon_id));
+      }return;} const auto=e.target.dataset.auto;if(auto){const binding=eligibleDevices().find(d=>JSON.stringify([d.node_id,d.aircon_id])===auto);if(!binding){e.target.disabled=true;showError(new Error('This device is no longer available. Refresh schedules.'));return;}const a=(data.automation || []).find(x=>x.node_id===binding.node_id&&x.aircon_id===binding.aircon_id);e.target.disabled=true;try{await setAutomation(binding,e.target.checked,a?.version);await refresh();}catch(err){e.target.checked=!e.target.checked;e.target.disabled=false;handleMutationError(err);}} });
+    container.addEventListener('keydown',event=>{
+      const menu=event.target.closest('.acs-menu[open]');
+      if(event.key==='Escape' && menu) {
+        event.preventDefault();
+        menu.open=false;
+        menu.querySelector('summary').focus();
+      }
+    });
+    container.addEventListener('click',async e=>{
+      container.querySelectorAll('.acs-menu[open]').forEach(menu=>{if(!menu.contains(e.target))menu.open=false;});
+      const b=e.target.closest('button');if(!b)return;if(b.hasAttribute('data-retry') || b.hasAttribute('data-reconcile'))return refresh();if(contextPending)return;if(b.hasAttribute('data-page')){page+=Number(b.dataset.page);return render();}if(mutationUnconfirmed){updateStatus();return;} if(b.hasAttribute('data-add')){const binding=eligibleDevices().find(d=>JSON.stringify([d.node_id,d.aircon_id])===selected);if(binding)edit(binding);else{b.disabled=true;showError(new Error('This device is no longer available. Refresh schedules.'));}return;} const id=b.dataset.edit || b.dataset.archive;const s=(data?.schedules || []).find(x=>x.id===id);if(!s)return;const binding=data.devices.find(d=>d.node_id===s.node_id&&d.aircon_id===s.aircon_id);if(b.dataset.edit && binding)edit(binding,s);if(b.dataset.archive){b.disabled=true;try{await archive(s.id,s.version);await refresh();}catch(err){b.disabled=false;handleMutationError(err);}} });
     refresh();
-    const poll=setInterval(()=>refresh(true),30000);
-    return {setContext(next){room=next.roomId || null;if(Object.hasOwn(next,'nodeId'))node=next.nodeId || null;page=1;refresh();},destroy(){destroyed=true;seq++;clearInterval(poll);container.replaceChildren();}};
+    const poll=setInterval(refresh,30000);
+    return {
+      setContext(next) {
+        const nextRoom=next.roomId || null;
+        const nextNode=Object.hasOwn(next,'nodeId') ? next.nodeId || null : node;
+        if (nextRoom!==room || nextNode!==node) {
+          container.querySelector('.acs-command-body')?.scrollTo(0,0);
+          room=nextRoom;
+          node=nextNode;
+          page=1;
+          contextPending=true;
+          container.setAttribute('aria-busy','true');
+        }
+        refresh();
+      },
+      refresh,
+      updateRegistry:updateView,
+      destroy(){destroyed=true;seq++;clearInterval(poll);container.replaceChildren();},
+    };
   }
   root.EcoTrackCommandSchedules={list,save,setAutomation,archive,openEditor,summarize,mountManager,activityStatus:run=>title(run?.status || 'unknown')};
 })(window);
@@ -218,10 +345,20 @@
   }});}}
   tabs.forEach((tab,i)=>{tab.addEventListener('click',()=>show(i));tab.addEventListener('keydown',e=>{if(e.key==='ArrowRight'||e.key==='ArrowLeft'){e.preventDefault();const other=1-i;show(other);tabs[other].focus();}});});
   show(params.get('view')==='commands'?1:0);
+  document.getElementById('schedulerRefresh')?.addEventListener('click',()=>{
+    if (!commands.hidden) manager?.refresh();
+  });
   // A room-tree click is an intentional navigation; asynchronous restoration is not.
   document.getElementById('roomsList')?.addEventListener('click',()=>{setTimeout(()=>{const next=room();if(next!==currentRoom){currentRoom=next;manager?.setContext({roomId:next,nodeId:null});}},0);});
   // A registry refresh may finish after the command tab opens for a remembered room.
-  window.addEventListener('scheduler:devices-updated',()=>{currentRoom=room();manager?.setContext({roomId:currentRoom});});
+  window.addEventListener('scheduler:devices-updated',()=>{
+    const next=room();
+    if (next===currentRoom) manager?.updateRegistry();
+    else {
+      currentRoom=next;
+      manager?.setContext({roomId:next});
+    }
+  });
   // Room selection may be restored asynchronously by the existing scheduler.
   const timer=setInterval(()=>{const next=room();if(manager&&next!==currentRoom){currentRoom=next;manager.setContext({roomId:next});}},300);
   window.addEventListener('pagehide',()=>{clearInterval(timer);manager?.destroy();},{once:true});

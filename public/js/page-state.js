@@ -6,7 +6,7 @@
     try {
       if (window.localStorage.getItem('ecoTrack_require_login')) return null;
       const user = JSON.parse(window.localStorage.getItem('ecoTrack_profile_user') || '{}');
-      return user.id ? JSON.stringify([String(user.id), window.localStorage.getItem('ecoTrack_workspace_mode') || 'both']) : null;
+      return user.id ? JSON.stringify([String(user.authUserId || user.id), user.workspaceId || null, window.localStorage.getItem('ecoTrack_workspace_mode') || 'both']) : null;
     } catch (_) { return null; }
   }
   // A document belonging to a previous account must never save into the new account.

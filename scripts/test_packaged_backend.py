@@ -14,11 +14,13 @@ import urllib.error
 import urllib.request
 
 ROOT = Path(__file__).resolve().parents[1]
-OUT = ROOT / 'reports/packaging-20261030/backend'
+OUT = Path(os.environ.get('ECOTRACK_AUDIT_ARTIFACTS', ROOT / 'reports/packaging-20261030/backend'))
 EXE = ROOT / 'artifacts/packaging/backend/ecotrack-backend/ecotrack-backend.exe'
 
 
 def main():
+    from verify_backend_artifact import verify_receipt, MODELS
+    verify_receipt(ROOT, EXE.parent)
     OUT.mkdir(parents=True, exist_ok=True)
     results = []
     sandbox = Path(tempfile.mkdtemp(prefix='ecotrack-frozen-backend-'))
@@ -73,9 +75,9 @@ def main():
                 time.sleep(.25)
         record('Executable starts without development Python on PATH', health is not None,
                {'port': port, 'pid': child.pid, 'python_on_path': False})
-        record('Packaged Extra Trees model loads with verified metadata and checksums',
+        record('All packaged models load with verified metadata and checksums',
                health.get('prediction_status') == 'research_estimate_ready' and
-               health.get('models_available') == ['extra_trees'], health)
+               set(health.get('models_available', [])) == set(MODELS), health)
         token = (database.parent / '.ecotrack-monitoring-admin.key').read_text().strip()
         record('SQLite and local administrator credential are created outside installed resources',
                database.is_file() and len(token) >= 32 and sandbox in database.parents,
@@ -89,6 +91,17 @@ def main():
                and prediction.get('physical_accuracy_validated') is False, {'http': status, 'body': prediction})
         sys.path.insert(0, str(ROOT))
         from backend.energy_prediction import EnergyPredictor
+        for selected in MODELS:
+            body={'model':selected,'settings':{'temp':24,'fan':'auto','mode':'cool','swing':True}}
+            selected_status,actual=call('POST','/api/predict-recorded-energy',body)
+            source=EnergyPredictor(ROOT / 'backend/ml' / ('control_'+selected),selected).predict_recorded(body)
+            record(selected+' frozen prediction matches the source model',selected_status==200 and
+                   actual.get('model')==selected and math.isclose(actual['kwh'],source['kwh'],rel_tol=1e-12,abs_tol=1e-12),
+                   {'http':selected_status,'model':actual.get('model'),'kwh':actual.get('kwh')})
+            selected_status,history=call('GET','/api/monitoring/energy-model?model='+selected)
+            record(selected+' historical model dispatch is ready',selected_status==200 and
+                   history.get('model')==selected and history.get('loaded') is True,
+                   {'http':selected_status,'model':history.get('model'),'loaded':history.get('loaded')})
         expected = EnergyPredictor(ROOT / 'backend/ml/control_extra_trees').predict({'settings': settings})
         record('Frozen prediction matches the original trained pipeline numerically',
                math.isclose(prediction['kwh'], expected['kwh'], rel_tol=1e-12, abs_tol=1e-12),

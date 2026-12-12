@@ -7,10 +7,39 @@
   const CAPTURE = 'b80301f3-639c-4eaf-bcc0-537759229321';
   const state = { device: null, info: null, writer: null, identity: null, service: null, capture: null };
   let bluetoothOperation = Promise.resolve();
-  function serializeBluetooth(operation) {
-    const result = bluetoothOperation.then(operation, operation);
-    bluetoothOperation = result.catch(() => {});
-    return result;
+  let bluetoothEpoch = 0, connectionAttempt = null;
+  const BLUETOOTH_OPERATION_MS = 15000, BLUETOOTH_CONNECTION_MS = 20000;
+  function staleBluetoothRequest() {
+    return Object.assign(new Error('This Bluetooth check was replaced. Retry the device check.'), {code:'BLE_CONNECTION_FAILED',bluetooth_connected:state.device?.gatt?.connected === true});
+  }
+  function bluetoothTimeout(description, device) {
+    const connected = device?.gatt?.connected === true;
+    return Object.assign(new Error('Bluetooth request timed out while ' + description +
+      (connected ? '. The Bluetooth link is still connected; retry the request.' : '. Reconnect the device to retry.')),
+      {code:'BLE_CONNECTION_FAILED',bluetooth_connected:connected,reason:'timeout'});
+  }
+  function awaitBluetooth(operation, description, device = state.device, timeoutMs = BLUETOOTH_OPERATION_MS) {
+    const epoch = bluetoothEpoch;
+    return new Promise((resolve, reject) => {
+      if (timeoutMs <= 0) { reject(bluetoothTimeout(description, device)); return; }
+      const timer = setTimeout(() => reject(bluetoothTimeout(description, device)), timeoutMs);
+      Promise.resolve().then(operation).then(value => {
+        clearTimeout(timer);
+        if (epoch !== bluetoothEpoch) reject(staleBluetoothRequest()); else resolve(value);
+      }, error => { clearTimeout(timer); reject(error); });
+    });
+  }
+  function serializeBluetooth(operation, description = 'communicating with the device', device = state.device, deadline = Date.now() + BLUETOOTH_OPERATION_MS) {
+    const epoch = bluetoothEpoch;
+    const run = () => {
+      if (epoch !== bluetoothEpoch) throw staleBluetoothRequest();
+      if (Date.now() >= deadline) throw bluetoothTimeout(description, device);
+      return operation();
+    };
+    // Keep native operations ordered even when a caller times out. Expired queued work never runs.
+    const native = bluetoothOperation.then(run, run);
+    bluetoothOperation = native.catch(() => {});
+    return awaitBluetooth(() => native, description, device, deadline - Date.now());
   }
   const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
   const timestamp = () => root.performance?.now?.() ?? Date.now();
@@ -27,7 +56,7 @@
   function failure(error, operation = '') {
     const missing = ['PGRST202', 'PGRST205', '42P01'].includes(error?.code);
     const registration = /^ecotrack_(controller_registration_status|validate_controller_assignment|prepare_controller_registration|finish_controller_registration)$/.test(operation);
-    const message = missing && /ac_device_assignment|ac_device_registration/.test(operation) ? 'Install the AC device roles migration before registering this device type.' : missing ? registration
+    const message = missing && /ac_device_assignment|ac_device_registration/.test(operation) ? 'Install the AC controller roles migration before registering this device type.' : missing ? registration
       ? 'Registration setup is missing. Run supabase_controller_registration_migration.sql in Supabase SQL Editor after its existing prerequisites.'
       : 'Cloud hardware setup is missing. Run supabase_cloud_hardware_migration.sql in Supabase SQL Editor.' : error?.message || 'Cloud request failed.';
     return Object.assign(new Error(message), { code: error?.code });
@@ -86,10 +115,12 @@
     }
     return error;
   }
-  async function readInfo() {
+  async function readInfo(deadline = Date.now() + BLUETOOTH_OPERATION_MS) {
     if (!state.device?.gatt?.connected || !state.info) throw Object.assign(new Error('Bluetooth disconnected. Select Reconnect device to continue with the same controller.'), { code: 'BLE_DISCONNECTED' });
+    const epoch = bluetoothEpoch, device = state.device;
     let value;
-    try { const characteristic = state.info; value = await serializeBluetooth(() => characteristic.readValue()); } catch (error) { throw bluetoothFailure(error, 'reading device information'); }
+    try { const characteristic = state.info; value = await serializeBluetooth(() => characteristic.readValue(), 'reading device information', device, deadline); } catch (error) { throw bluetoothFailure(error, 'reading device information'); }
+    if (epoch !== bluetoothEpoch || device !== state.device) throw staleBluetoothRequest();
     const info = JSON.parse(new TextDecoder().decode(value));
     if (!identityMatches(info)) throw new Error('Install the new EcoTrack cloud receiver sketch on this device first.');
     if (state.identity && state.identity !== info.device_id) throw Object.assign(new Error('Bluetooth device identity does not match this setup. Reconnect the selected device.'), { code: 'BLE_DEVICE_MISMATCH' });
@@ -98,18 +129,42 @@
       root.dispatchEvent?.(new root.CustomEvent('ecotrack:bluetooth-info', { detail: { device_id: info.device_id, info } }));
     return info;
   }
-  async function attachDevice(device, expectedDeviceId) {
+  function sameBluetoothDevice(first, second) {
+    return !!first && !!second && (first === second || !!first.id && first.id === second.id);
+  }
+  function attachDevice(device, expectedDeviceId, deadline = Date.now() + BLUETOOTH_CONNECTION_MS) {
+    if (connectionAttempt && sameBluetoothDevice(connectionAttempt.device, device)) return connectionAttempt.promise.then(info => {
+      if (expectedDeviceId && info.device_id !== expectedDeviceId) throw Object.assign(new Error('The selected Bluetooth device does not match this controller.'), {code:'BLE_DEVICE_MISMATCH'});
+      return info;
+    });
+    const attempt = {device, promise:null};
+    attempt.promise = attachBluetoothDevice(device, expectedDeviceId, deadline).finally(() => {
+      if (connectionAttempt === attempt) connectionAttempt = null;
+    });
+    connectionAttempt = attempt;
+    return attempt.promise;
+  }
+  async function attachBluetoothDevice(device, expectedDeviceId, deadline) {
     let operation = 'connecting to the device';
+    const epoch = bluetoothEpoch;
+    const cachedService = state.device === device && device.gatt.connected ? state.service : null;
+    const current = () => { if (epoch !== bluetoothEpoch) throw staleBluetoothRequest(); };
     try {
-      const server = await device.gatt.connect();
+      const server = device.gatt.connected && typeof device.gatt.getPrimaryService === 'function' ? device.gatt
+        : await serializeBluetooth(() => device.gatt.connect(), operation, device, deadline);
+      current();
       operation = 'discovering setup characteristics';
-      const service = await server.getPrimaryService(SERVICE);
+      const service = cachedService ||
+        await serializeBluetooth(() => server.getPrimaryService(SERVICE), operation, device, deadline);
+      current();
       state.device = device;
       state.service = service; state.capture = null;
       state.identity = null;
-      state.info = await service.getCharacteristic(INFO);
-      state.writer = await service.getCharacteristic(WIFI);
-      const info = await readInfo();
+      const infoCharacteristic = await serializeBluetooth(() => service.getCharacteristic(INFO), operation, device, deadline);
+      current(); state.info = infoCharacteristic;
+      const writer = await serializeBluetooth(() => service.getCharacteristic(WIFI), operation, device, deadline);
+      current(); state.writer = writer;
+      const info = await readInfo(deadline);
       if (expectedDeviceId && info.device_id !== expectedDeviceId) {
         device.gatt.disconnect();
         state.info = null; state.writer = null; state.service = null; state.capture = null;
@@ -124,17 +179,40 @@
       return { ...info, bluetooth_name: device.name || info.device_id };
     } catch (error) { throw bluetoothFailure(error, operation, device); }
   }
-  async function connect(expectedDeviceId) {
+  async function connect(expectedDeviceId, options = {}) {
     if (!root.navigator?.bluetooth?.requestDevice) throw new Error('Bluetooth provisioning requires EcoTrack desktop with a working Bluetooth adapter.');
+    if (!options.forcePicker) {
+      const pending = connectionAttempt;
+      if (pending && (!expectedDeviceId || pending.device.name === 'EcoTrack-' + expectedDeviceId)) return attachDevice(pending.device, expectedDeviceId);
+      if (state.device?.gatt?.connected && state.info && state.writer && (!expectedDeviceId || state.identity === expectedDeviceId))
+        return reconnect(expectedDeviceId || state.identity);
+    }
     const previous = {...state};
     let device;
-    try { device = await root.navigator.bluetooth.requestDevice({ filters: [{ namePrefix: 'EcoTrack-' }], optionalServices: [SERVICE] }); }
+    if (!options.forcePicker && root.navigator.bluetooth.getDevices) {
+      let known = [];
+      try { known = (await awaitBluetooth(() => root.navigator.bluetooth.getDevices(), 'reading saved devices', null, 5000))
+        .filter(item => item.name?.startsWith('EcoTrack-')); } catch (_) {}
+      if (expectedDeviceId) device = known.find(item => item.name === 'EcoTrack-' + expectedDeviceId);
+      else if (known.length && root.document?.body) {
+        const choice = await inputDialog('Choose a saved EcoTrack device', 'Select a previously authorized device, or scan for another device.',
+          [...known.map((item,index) => ({label:root.ecoDeviceDisplayName?.(item.name) || item.name,value:String(index)})),
+            {label:'Scan for another device',value:'scan'}, {label:'Cancel',value:null}]);
+        if (choice === null) throw Object.assign(new Error('No device was selected. Select Connect Nearby device to try again.'), {code:'BLE_DISCONNECTED',selection_cancelled:true});
+        if (choice !== 'scan') device = known[Number(choice)];
+      }
+    }
+    try { if (!device) device = await root.navigator.bluetooth.requestDevice({ filters: [{ namePrefix: 'EcoTrack-' }], optionalServices: [SERVICE] }); }
     catch (error) {
       const message = error?.name === 'NotFoundError'
-        ? 'No device was selected. Select Reconnect device and choose the same controller.'
+        ? 'No device was selected. Select Connect Nearby device and choose your controller.'
         : 'Bluetooth selection could not be completed. Check Windows Bluetooth and select Reconnect device.';
-      throw Object.assign(new Error(message), { code: 'BLE_DISCONNECTED' });
+      throw Object.assign(new Error(message), {code:'BLE_DISCONNECTED',selection_cancelled:error?.name === 'NotFoundError'});
     }
+    if (connectionAttempt && sameBluetoothDevice(connectionAttempt.device, device)) return attachDevice(connectionAttempt.device, expectedDeviceId);
+    if (!options.forcePicker && sameBluetoothDevice(state.device, device) && state.device?.gatt?.connected && state.info && state.writer && (!expectedDeviceId || state.identity === expectedDeviceId))
+      return reconnect(expectedDeviceId || state.identity);
+    bluetoothEpoch++; bluetoothOperation = Promise.resolve();
     const finishLoading = showConnectionLoading();
     try {
       const info = await attachDevice(device, expectedDeviceId);
@@ -148,40 +226,48 @@
       finishLoading();
     }
   }
-  async function reconnect(expectedDeviceId) {
+  async function reconnect(expectedDeviceId, options = {}) {
+    const deadline = Date.now() + BLUETOOTH_CONNECTION_MS;
     if (!/^esp32s3-[a-f0-9]{12}$/.test(expectedDeviceId || ''))
       throw Object.assign(new Error('Reconnect the selected device through Bluetooth.'), { code: 'BLE_DEVICE_MISMATCH' });
     let device = state.device;
     if (device && state.identity && state.identity !== expectedDeviceId) device = null;
     if (!device && root.navigator?.bluetooth?.getDevices) {
-      const devices = (await root.navigator.bluetooth.getDevices()).filter(item => item.name === 'EcoTrack-' + expectedDeviceId);
+      const devices = (await awaitBluetooth(() => root.navigator.bluetooth.getDevices(), 'reading saved devices', null, 5000)).filter(item => item.name === 'EcoTrack-' + expectedDeviceId);
       if (devices.length === 1) device = devices[0];
     }
     if (!device) throw Object.assign(new Error('Select Reconnect device and choose the same controller. Keep it powered on and nearby.'), { code: 'BLE_DISCONNECTED' });
+    if (options.reset) {
+      bluetoothEpoch++; bluetoothOperation = Promise.resolve();
+      state.info = null; state.writer = null; state.service = null; state.capture = null;
+      try { device.gatt.disconnect(); } catch (_) {}
+    }
     let info;
-    if (device === state.device && device.gatt?.connected && state.info) {
-      try { info = { ...await readInfo(), bluetooth_name: device.name || expectedDeviceId }; }
+    if (device === state.device && device.gatt?.connected && state.info && state.writer) {
+      try { info = { ...await readInfo(deadline), bluetooth_name: device.name || expectedDeviceId }; }
       catch (error) {
-        if (error?.code !== 'BLE_CONNECTION_FAILED' || !device.gatt?.connected) throw error;
+        if (error?.code !== 'BLE_CONNECTION_FAILED' || error.reason === 'timeout' || !device.gatt?.connected) throw error;
         // Re-discover characteristic handles on the existing link; never replay provisioning writes.
         await delay(150);
-        info = await attachDevice(device, expectedDeviceId);
+        info = await attachDevice(device, expectedDeviceId, deadline);
       }
-    } else info = await attachDevice(device, expectedDeviceId);
+    } else info = await attachDevice(device, expectedDeviceId, deadline);
     if (info.device_id !== expectedDeviceId)
       throw Object.assign(new Error('Reconnect the selected device. The Bluetooth device does not match this controller.'), { code: 'BLE_DEVICE_MISMATCH' });
     return info;
   }
   async function resume() {
-    // Only resume a previously authorized device; never infer hardware from a saved IP.
+    const epoch = bluetoothEpoch;
     try {
-      if (state.device?.gatt?.connected && state.info) return { ...await readInfo(), bluetooth_name: state.device.name || state.identity };
+      if (state.device?.gatt?.connected && state.info && state.writer) return await reconnect(state.identity);
       let device = state.device;
       if (!device && root.navigator?.bluetooth?.getDevices) {
-        const authorized = (await root.navigator.bluetooth.getDevices()).filter(item => item.name?.startsWith('EcoTrack-'));
-        if (authorized.length !== 1) return null;
+        const authorized = (await awaitBluetooth(() => root.navigator.bluetooth.getDevices(), 'reading saved devices', null, 5000))
+          .filter(item => item.name?.startsWith('EcoTrack-'));
+        if (epoch !== bluetoothEpoch || authorized.length !== 1) return null;
         device = authorized[0];
       }
+      if (epoch !== bluetoothEpoch) return null;
       return device ? await attachDevice(device) : null;
     } catch (_) { return null; }
   }
@@ -190,42 +276,72 @@
     if (typeof payload.ssid !== 'string' || !payload.ssid.trim() || new TextEncoder().encode(payload.ssid).length > 32 ||
         typeof payload.pass !== 'string' || new TextEncoder().encode(payload.pass).length < 8 || new TextEncoder().encode(payload.pass).length > 63) throw new Error('Enter a Wi-Fi name and a password of 8..63 bytes.');
   }
-  async function provision(payload, cloud = false) {
+  function retryableCloudFailure(info) {
+    const message = info?.error || '';
+    if (/auth|credential|reprovision|registration|token/i.test(message)) return false;
+    const match = /(?:HTTP\s+|transport\s+)(-?\d+)/i.exec(message);
+    const code = match ? Number(match[1]) : null;
+    return [-1,-2,-3,-4,-5,-6,-7,-10,-11,408,425,429].includes(code) || code >= 500 && code <= 599;
+  }
+  function retryableIrUploadFailure(info) {
+    return /^IR observation upload failed/i.test(info?.error || '') && retryableCloudFailure(info);
+  }
+  async function provision(payload, cloud = false, confirmHeartbeat) {
     const info = await readInfo();
     validateCredentials(info, payload);
     const requestId = root.crypto.randomUUID();
     const bytes = new TextEncoder().encode(JSON.stringify({ ...payload, device_id: info.device_id, request_id: requestId }));
     if (bytes.length > 2048) throw new Error('Provisioning payload is too large.');
+    const deadline = Date.now() + 60000;
     const total = Math.ceil(bytes.length / 160);
     for (let index = 0; index < total; index++) {
       const header = new TextEncoder().encode(`${requestId}:${index}:${total}:`);
       const part = bytes.slice(index * 160, (index + 1) * 160);
       const packet = new Uint8Array(header.length + part.length);
       packet.set(header); packet.set(part, header.length);
-      try { const characteristic = state.writer; await serializeBluetooth(() => characteristic.writeValueWithResponse(packet)); } catch (error) { throw bluetoothFailure(error, 'writing Wi-Fi and cloud settings'); }
+      try { const characteristic = state.writer; await serializeBluetooth(() => characteristic.writeValueWithResponse(packet), 'writing setup settings', state.device, deadline); } catch (error) { throw bluetoothFailure(error, 'writing Wi-Fi and cloud settings'); }
     }
-    const deadline = Date.now() + 60000;
+    let lastCloudError = '';
     while (Date.now() < deadline) {
       await delay(700);
       const current = await readInfo();
       if (current.request_id !== requestId) continue;
-      if (current.wifi_status === 'error' || (cloud && current.cloud_status === 'error')) throw new Error(current.error || 'The device rejected this connection.');
+      if (current.wifi_status === 'error') throw new Error(current.error || 'The device rejected this Wi-Fi connection.');
+      if (cloud && current.cloud_status === 'error') {
+        if (!retryableCloudFailure(current)) throw new Error(current.error || 'The device rejected cloud verification.');
+        lastCloudError = current.error;
+        if (retryableIrUploadFailure(current) && confirmHeartbeat) {
+          try { if (await confirmHeartbeat(current, deadline)) return current; }
+          catch (error) { if (error?.code === 'CLOUD_TIMEOUT' && Date.now() >= deadline) break; throw error; }
+        }
+      }
       if (current.wifi_status === 'connected' && (!cloud || current.cloud_status === 'verified')) return current;
     }
-    throw new Error(cloud ? 'Wi-Fi connected, but no Supabase device acknowledgement arrived. Check the migration, internet connection, and Serial Monitor.' : 'device did not confirm Wi-Fi connection. Check its 2.4 GHz network and password.');
+    if (cloud) throw Object.assign(new Error('Cloud verification timed out after 60 seconds. ' +
+      (lastCloudError || 'Wi-Fi connected, but no Supabase device acknowledgement arrived.') +
+      ' Check the internet connection and Serial Monitor before retrying.'), {code:'CLOUD_VERIFICATION_TIMEOUT'});
+    throw new Error('device did not confirm Wi-Fi connection. Check its 2.4 GHz network and password.');
   }
-  async function registrationStatus(info) {
+  async function registrationStatus(info, options = {}) {
     if (!identityMatches(info)) throw new Error('Reconnect the selected device before checking registration.');
     const response = await rpc('ecotrack_controller_registration_status', {p_device_id:info.device_id});
     if (response.requires_credentials === true) return {...response,state:'refresh'};
     if (!response.node?.id) throw new Error('Controller registration could not be confirmed.');
-    if (info.cloud_status === 'unconfigured' || info.node_id && info.node_id !== response.node.id) return {...response,state:'refresh'};
-    if (info.cloud_status === 'error' && /auth|credential|reprovision|registration|token/i.test(info.error || ''))
+    if ((!options.cloudOnly && info.cloud_status === 'unconfigured') || (info.node_id && info.node_id !== response.node.id)) return {...response,state:'refresh'};
+    if (!options.cloudOnly && info.cloud_status === 'error' && /auth|credential|reprovision|registration|token/i.test(info.error || ''))
       return {...response,state:'refresh'};
     const cloud = response.cloud_state;
-    if (cloud?.device_id !== info.device_id || describe(cloud) !== 'online' || info.cloud_status !== 'verified')
-      return {...response,state:'waiting'};
-    return {...response,state:'reuse',info,cloud_state:{...cloud,connection_status:'online'}};
+    const recentHeartbeat = cloud?.device_id === info.device_id && describe(cloud) === 'online';
+    if (!recentHeartbeat || (!options.cloudOnly && info.cloud_status !== 'verified' && !retryableIrUploadFailure(info))) {
+      const message = info.cloud_status === 'error' && info.error
+        ? info.error + ' Waiting for the device to report a fresh cloud heartbeat.'
+        : 'Waiting for a fresh cloud heartbeat from the device. Keep Wi-Fi and internet connected.';
+      return {...response,state:'waiting',message};
+    }
+    const message = info.cloud_status === 'error'
+      ? retryableIrUploadFailure(info) ? 'The cloud heartbeat is verified. The device is retrying an IR upload; you can save the AC assignment.'
+        : 'A fresh cloud heartbeat is verified. Review the AC details before saving.' : undefined;
+    return {...response,state:'reuse',info,message,cloud_state:{...cloud,connection_status:'online'}};
   }
   async function validateAssignment(deviceId, setup) {
     const result = await rpc(setup.device_mode ? 'ecotrack_validate_ac_device_assignment' : 'ecotrack_validate_controller_assignment', {p_device_id:deviceId,p_setup:setup});
@@ -245,9 +361,19 @@
     if (!registration.node?.id || !/^[a-f0-9]{64}$/.test(registration.device_token || '')) throw new Error('Invalid cloud device registration response.');
     setPendingRegistration(registration.node.id, true);
     try {
+      let previousHeartbeat = null, confirmedHeartbeat = null;
       const confirmed = await provision({ ...credentials, supabase_url: config.supabaseUrl, supabase_key: config.supabaseKey,
-        device_token: registration.device_token, device_id: info.device_id }, true);
-      const cloudState = await getStatus(registration.node.id);
+        device_token: registration.device_token, device_id: info.device_id }, true, async (current, deadline) => {
+          const sample = await getStatus(registration.node.id, deadline);
+          if (sample.device_id !== current.device_id) throw new Error('Device cloud identity was not confirmed.');
+          const seen = Date.parse(sample.last_seen || '');
+          const advanced = previousHeartbeat !== null && Number.isFinite(seen) && seen > previousHeartbeat;
+          previousHeartbeat = Math.max(previousHeartbeat || 0, Number.isFinite(seen) ? seen : 0);
+          if (sample.connection_status !== 'online' || !advanced) return false;
+          confirmedHeartbeat = sample;
+          return true;
+        });
+      const cloudState = confirmedHeartbeat || await getStatus(registration.node.id);
       if (cloudState.device_id !== confirmed.device_id || cloudState.connection_status !== 'online') throw new Error('Device cloud heartbeat was not confirmed.');
       // Keep Bluetooth available for retry if the following metadata/binding save fails.
       return { node: registration.node, info: confirmed, cloud_state: cloudState };
@@ -268,8 +394,11 @@
   function describe(device) {
     const wake = Date.parse(device?.sleeping_until || '');
     const seen = Date.parse(device?.last_seen || '');
-    if (Number.isFinite(wake) && wake > Date.now()) return 'sleeping';
-    return Number.isFinite(seen) && Date.now() - seen <= 45000 && seen <= Date.now() + 5000 ? 'online' : 'offline';
+    const now = Date.now();
+    if (Number.isFinite(wake) && wake > now) return 'sleeping';
+    // The V2 controller sends a heartbeat every two seconds.
+    const maxAge = /^cloud-ir-device-2\./.test(device?.firmware_version || '') ? 15000 : 45000;
+    return Number.isFinite(seen) && now - seen <= maxAge && seen <= now + 5000 ? 'online' : 'offline';
   }
   async function getStatus(nodeId, deadline = Date.now() + 25000) {
     const id = await resolveNode(nodeId, deadline);
@@ -330,8 +459,8 @@
     if (device.connection_status === 'sleeping') throw Object.assign(new Error(`Controller is sleeping until ${new Date(device.sleeping_until).toLocaleString()}.`), { code: 'DEVICE_SLEEPING' });
     return request(nodeId, 'ping', {}, { timeoutMs: 20000, deadline });
   }
-  async function learn(nodeId) {
-    return request(nodeId, 'learn_ir', {}, { timeoutMs: 30000 });
+  async function learn(nodeId, options = {}) {
+    return request(nodeId, 'learn_ir', options.protocolOnly ? { protocol_only: true } : {}, { timeoutMs: 30000 });
   }
   async function learnNearby(nodeId, options = {}) {
     const info = await reconnect(nodeId);
@@ -339,16 +468,16 @@
     if (info.capabilities?.ble_ir_monitor !== true || !state.service)
       throw new Error('This receiver needs the updated sketch for Bluetooth IR detection. You can also Save & Verify Controller first, then detect its remote in Edit through Supabase.');
     if (!state.capture) {
-      try { state.capture = await serializeBluetooth(() => state.service.getCharacteristic(CAPTURE)); }
+      try { state.capture = await serializeBluetooth(() => state.service.getCharacteristic(CAPTURE), 'discovering the IR characteristic'); }
       catch (error) {
         if (error?.name === 'NotFoundError' || /No Characteristics|matching UUID/i.test(error?.message || ''))
           throw Object.assign(new Error('Bluetooth IR capture is unavailable on this connection. Upload the complete current EcoTrack sketch, then remove the old Windows Bluetooth pairing and reconnect. Reported firmware: ' + (info.firmware_version || 'unknown') + '.'), { code: 'BLE_CAPTURE_UNAVAILABLE' });
         throw bluetoothFailure(error, 'discovering the IR capture characteristic');
       }
     }
-    const readCapture = async () => {
+    const readCapture = async (deadline = Date.now() + BLUETOOTH_OPERATION_MS) => {
       let value;
-      try { const characteristic = state.capture; value = await serializeBluetooth(() => characteristic.readValue()); }
+      try { const characteristic = state.capture; value = await serializeBluetooth(() => characteristic.readValue(), 'reading the IR capture', state.device, deadline); }
       catch (error) { throw bluetoothFailure(error, 'reading the IR capture'); }
       if (!state.device?.gatt?.connected) throw new Error('Reconnect the device through Bluetooth.');
       return JSON.parse(new TextDecoder().decode(value));
@@ -356,14 +485,19 @@
     const first = await readCapture();
     const sequence = Number(first.sequence || 0);
     const deadline = Date.now() + 6000;
+    let sawUndecoded = false;
     options.onListening?.();
     while (Date.now() < deadline) {
       await delay(200);
-      const capture = await readCapture();
-      if (Number(capture.sequence) > sequence && Number(capture.raw_count) >= 3 && capture.protocol)
-        return {...capture,success:true,source:'bluetooth'};
+      if (Date.now() >= deadline) break;
+      const capture = await readCapture(deadline);
+      if (!(Number(capture.sequence) > sequence && Number(capture.raw_count) >= 3)) continue;
+      const protocol = String(capture.raw_type || capture.protocol || '').trim().toUpperCase();
+      if (protocol && protocol !== 'UNKNOWN') return { ...capture, protocol, success: true, source: 'bluetooth' };
+      sawUndecoded = true;
     }
-    throw new Error('No new IR signal received. Point the AC remote at the receiver and press a button while listening.');
+    if (sawUndecoded) throw new Error('An IR signal was received, but its protocol could not be decoded. Try Power on the original AC remote.');
+    throw new Error('No new IR signal decoded. Point the AC remote at the receiver and press a button while listening.');
   }
 
   async function latest(nodeId) {
@@ -401,7 +535,8 @@
     return () => { dialog.close(); dialog.remove(); };
   }
 
-  function inputDialog(title, message, choices, passkey = false) {
+  const bluetoothSelectionDialogs = new Map();
+  function inputDialog(title, message, choices, passkey = false, lifecycle) {
     return new Promise(resolve => {
       const make = (tag, className, text) => {
         const element = root.document.createElement(tag);
@@ -441,8 +576,10 @@
       const close = value => {
         if (settled) return;
         settled = true;
+        if (lifecycle) lifecycle.close = null;
         dialog.close(); dialog.remove(); resolve(value);
       };
+      if (lifecycle) lifecycle.close = () => close(null);
       dismiss.addEventListener('click', () => close(null));
       for (const choice of choices) {
         const cancel = choice.value === null || choice.value === false;
@@ -470,21 +607,39 @@
   }
   if (root.electron?.on && root.document) {
     root.electron.on('bluetooth-select-request', async (_event, data) => {
-      const choice = await inputDialog('Select nearby EcoTrack device', 'Choose the device you want to configure.', [...data.devices.map(item => ({ label: root.ecoDeviceDisplayName?.(item.deviceName || item.deviceId) || 'AC device', value: item.deviceId })), { label: 'Cancel', value: null }]);
-      await root.electron.invoke('bluetooth-select-response', { request_id: data.request_id, device_id: choice });
+      const lifecycle = {expired:false};
+      bluetoothSelectionDialogs.set(data.request_id, lifecycle);
+      try {
+        const choice = await inputDialog('Select nearby EcoTrack device', 'Choose the device you want to configure.', [...data.devices.map(item => ({label:root.ecoDeviceDisplayName?.(item.deviceName || item.deviceId) || 'AC controller',value:item.deviceId})), {label:'Cancel',value:null}], false, lifecycle);
+        if (lifecycle.expired) return;
+        const result = await root.electron.invoke('bluetooth-select-response', {request_id:data.request_id,device_id:choice});
+        if (result?.success === false) {
+          root.EcoToast?.show(result.error + '. Select Connect Nearby device to try again.', 'warning');
+          await root.electron.invoke('bluetooth-select-response', {request_id:data.request_id,device_id:null});
+        }
+      } catch (error) {
+        root.EcoToast?.show(error.message || 'Bluetooth selection could not be completed.', 'error');
+        try { await root.electron.invoke('bluetooth-select-response', {request_id:data.request_id,device_id:null}); } catch (_) {}
+      } finally { bluetoothSelectionDialogs.delete(data.request_id); }
+    });
+    root.electron.on('bluetooth-select-ended', (_event, data) => {
+      const lifecycle = bluetoothSelectionDialogs.get(data?.request_id);
+      if (!lifecycle) return;
+      lifecycle.expired = true;
+      lifecycle.close?.();
     });
     root.electron.on('bluetooth-pairing-request', async (_event, data) => {
       const entering = data.pairingKind === 'providePin';
-      const answer = await inputDialog('Secure Bluetooth pairing', entering ? 'Enter the six-digit pairing code printed in the device Serial Monitor (115200 baud).' : `Confirm pairing with ${root.ecoDeviceDisplayName?.(data.deviceId) || 'AC device'}${data.pin ? ': ' + data.pin : ''}.`, [{ label: 'Pair', value: true }, { label: 'Cancel', value: false }], entering);
+      const answer = await inputDialog('Secure Bluetooth pairing', entering ? 'Enter the six-digit pairing code printed in the device Serial Monitor (115200 baud).' : `Confirm pairing with ${root.ecoDeviceDisplayName?.(data.deviceId) || 'AC controller'}${data.pin ? ': ' + data.pin : ''}.`, [{ label: 'Pair', value: true }, { label: 'Cancel', value: false }], entering);
       await root.electron.invoke('bluetooth-pairing-response', { request_id: data.request_id, confirmed: !!answer, pin: entering && answer ? answer : undefined });
     });
   }
   try {
-    const raw = root.localStorage?.getItem('ecoTrack_nodes');
+    const raw = (root.EcoTrackAccountStorage || root.localStorage)?.getItem('ecoTrack_nodes');
     if (raw) {
       const nodes = JSON.parse(raw);
       for (const node of nodes) { delete node.wifi_password; delete node.password; delete node.device_token; }
-      root.localStorage.setItem('ecoTrack_nodes', JSON.stringify(nodes));
+      (root.EcoTrackAccountStorage || root.localStorage).setItem('ecoTrack_nodes', JSON.stringify(nodes));
     }
   } catch (_) {}
   root.EcoTrackHardwareCloud = { connect, reconnect, resume, readInfo, provision, register, registrationStatus, validateAssignment, pendingRegistrations, completeRegistration, request, waitForResult, ping, learn, learnNearby, latest, control, getStatus, listStatus, describe, resolveNode };

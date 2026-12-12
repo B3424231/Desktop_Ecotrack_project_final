@@ -131,7 +131,7 @@ async function testTelemetryRegistryFailures() {
 
 async function main() {
   await testAdapter(); await testRegistryReconciliation(); await testTelemetryRegistryFailures();
-  for (const page of ['rules.html', 'telemetry.html']) {
+  for (const page of ['rules.html', 'sensor-logs.html']) {
     const html = fs.readFileSync(path.join(__dirname, '..', 'public', page), 'utf8');
     assert.equal((html.match(/src="\.\/js\/supabase-client\.js"/g) || []).length, 1);
   }

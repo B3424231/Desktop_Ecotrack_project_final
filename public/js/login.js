@@ -97,7 +97,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             clearAlert();
             registerForm.style.display = 'none';
             loginForm.style.display = 'block';
-            if (cardMainTitle) cardMainTitle.textContent = 'Welcome back!';
+            if (cardMainTitle) cardMainTitle.textContent = 'Sign in';
             if (formSubtitle) formSubtitle.textContent = 'Enter your credentials to access your EcoTrack account.';
             if (emailInput) emailInput.focus();
         });
@@ -138,7 +138,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                 openInfoModal('Privacy Policy', `
                     <p class="mb-2"><strong>EcoTrack Privacy Commitment</strong></p>
                     <p class="text-slate-300">EcoTrack manages air-conditioning units and targeted IR commands to optimize facility climate and energy control.</p>
-                    <p class="text-slate-300">All data transmitted to and from AC Controller Devices is processed locally or stored securely within encrypted databases. We do not sell or monetize facility data.</p>
+                    <p class="text-slate-300">All data transmitted to and from AC Controllers is processed locally or stored securely within encrypted databases. We do not sell or monetize facility data.</p>
                 `);
             });
         }
@@ -189,10 +189,11 @@ document.addEventListener('DOMContentLoaded', async () => {
     } catch (e) {}
 
     // Record login activity entry
-    function recordLoginHistoryEntry(username) {
+    function recordLoginHistoryEntry(profile) {
+        const historyStorage = window.EcoTrackAccountStorage?.forProfile(profile) || localStorage;
         let history = [];
         try {
-            history = JSON.parse(localStorage.getItem('ecoTrack_loginHistory')) || [];
+            history = JSON.parse(historyStorage.getItem('ecoTrack_loginHistory')) || [];
         } catch (e) {
             history = [];
         }
@@ -226,7 +227,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         history.unshift(newEntry);
         if (history.length > 20) history = history.slice(0, 20);
 
-        localStorage.setItem('ecoTrack_loginHistory', JSON.stringify(history));
+        historyStorage.setItem('ecoTrack_loginHistory', JSON.stringify(history));
     }
 
     function cloudAuthMessage(error) {
@@ -269,15 +270,16 @@ document.addEventListener('DOMContentLoaded', async () => {
     // Helper to persist user profile session without recording a reopen as a new login.
     function saveUserSession(record, authSession, restoring = false) {
         if (!record) return;
+        let cachedProfile;
+        try { cachedProfile = JSON.parse(localStorage.getItem('ecoTrack_profile_user') || 'null'); } catch (_) {}
         let previousProfile = {};
-        if (restoring) {
-            try {
-                const cached = JSON.parse(localStorage.getItem('ecoTrack_profile_user') || '{}');
-                if (cached.id === record.id) previousProfile = cached;
-            } catch (_) {}
-        }
+        if (restoring && cachedProfile?.id === record.id) previousProfile = cachedProfile;
         const profile = {
             id: record.id || '',
+            authUserId: record.authUserId || authSession?.user?.id || '',
+            workspaceId: record.workspaceId || null,
+            workspaceName: record.workspaceName || null,
+            isolatedWorkspace: record.isolatedWorkspace === true,
             username: record.name || record.username || (record.email ? record.email.split('@')[0] : 'Administrator'),
             name: record.name || record.username || 'Administrator',
             email: record.email || '',
@@ -304,7 +306,8 @@ document.addEventListener('DOMContentLoaded', async () => {
             localStorage.setItem('ecoTrack_refresh_token', authSession.refresh_token);
         }
         localStorage.removeItem('ecoTrack_require_login');
-        if (!restoring) recordLoginHistoryEntry(profile.username || 'admin');
+        try { window.EcoTrackAccountStorage?.restoreLegacyTariff(cachedProfile, profile); } catch (_) {}
+        if (!restoring) recordLoginHistoryEntry(profile);
     }
 
     async function restoreSavedSession() {
@@ -344,7 +347,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                     if (restorationTimedOut) return;
                     if (userError) throw userError;
                     if (!identity?.user?.id || identity.user.id !== savedSession.user?.id) throw new Error('Session identity mismatch');
-                    const { data: account, error: profileError } = await sb.rpc('ecotrack_my_profile');
+                    const { data: account, error: profileError } = await window.EcoTrackAdminRegistration.administratorProfile(sb);
                     if (restorationTimedOut) return;
                     if (profileError) throw profileError;
                     if (!isDesktopAdministrator(account, identity.user)) throw new Error('An active administrator account is required.');
@@ -355,7 +358,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                     // Late requests and another window's logout/timeout cannot restore this account.
                     if (restorationTimedOut || localStorage.getItem('ecoTrack_require_login')) return;
                     saveUserSession(account, savedSession, true);
-                    window.location.replace(window.EcoTrackMode?.home() || 'dashboard.html');
+                    window.location.replace(account.isolatedWorkspace ? 'workspace.html' : window.EcoTrackMode?.home() || 'dashboard.html');
                     redirecting = true;
                 })(),
                 new Promise((_, reject) => {
@@ -441,12 +444,12 @@ document.addEventListener('DOMContentLoaded', async () => {
                 // Successful login handler
                 if (attempt.success && authenticatedUser && activeSession) {
                     // Fetch profile details via security-definer RPC
-                    const { data: profileData, error: profileError } = await sb.rpc('ecotrack_my_profile');
+                    const { data: profileData, error: profileError } = await window.EcoTrackAdminRegistration.administratorProfile(sb);
                     if (profileError) throw profileError;
                     if (!profileData) throw new Error('Your account profile could not be verified. Please try signing in again.');
 
                     if (!isDesktopAdministrator(profileData, authenticatedUser)) {
-                        await sb.auth.signOut();
+                        await sb.auth.signOut({ scope: 'local' });
                         throw new Error('An active administrator account is required for the desktop dashboard.');
                     }
                     if (window.electron?.invoke) {
@@ -456,6 +459,10 @@ document.addEventListener('DOMContentLoaded', async () => {
 
                     const sessionRecord = {
                         id: profileData?.id || authenticatedUser.id,
+                        authUserId: authenticatedUser.id,
+                        workspaceId: profileData.workspaceId || null,
+                        workspaceName: profileData.workspaceName || null,
+                        isolatedWorkspace: profileData.isolatedWorkspace === true,
                         username: profileData?.name || profileData?.username || authenticatedUser.user_metadata?.full_name || email,
                         name: profileData?.name || authenticatedUser.user_metadata?.full_name || email,
                         email: profileData?.email || authenticatedUser.email,
@@ -478,7 +485,7 @@ document.addEventListener('DOMContentLoaded', async () => {
                     }
 
                     setTimeout(() => {
-                        window.location.href = window.EcoTrackMode?.home() || 'dashboard.html';
+                        window.location.href = profileData.isolatedWorkspace ? 'workspace.html' : window.EcoTrackMode?.home() || 'dashboard.html';
                     }, 500);
                     return;
                 }
@@ -501,6 +508,48 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
 
     // ===== REGISTRATION SUBMISSION =====
+    const verificationDialog = document.getElementById('registration-verification');
+    const verificationForm = document.getElementById('registration-verification-form');
+    const verificationEmail = document.getElementById('registration-verification-email');
+    const verificationCode = document.getElementById('registration-verification-code');
+    const verificationStatus = document.getElementById('registration-verification-status');
+    const resendCode = document.getElementById('resend-registration-code');
+    function openVerification(email, message) {
+        verificationForm.reset();
+        verificationEmail.value = email;
+        verificationStatus.textContent = message;
+        verificationDialog.showModal();
+        (email ? verificationCode : verificationEmail).focus();
+    }
+    async function submitVerification(code) {
+        if (!verificationEmail.reportValidity() || resendCode.disabled) return;
+        const button = verificationForm.querySelector('[type="submit"]');
+        resendCode.disabled = button.disabled = true;
+        const verifiedEmail = verificationEmail.value;
+        verificationStatus.textContent = code ? 'Verifying…' : 'Requesting a code…';
+        try {
+            await window.EcoTrackAdminRegistration.verifyRegistrationEmail(window.supabaseClient || window.sb, verifiedEmail, code);
+            if (code) {
+                verificationDialog.close();
+                showLoginBtn?.click();
+                if (emailInput) emailInput.value = verifiedEmail.trim().toLowerCase();
+                showAlert('success', 'Email verified. You can sign in with your password.');
+            } else {
+                verificationCode.value = '';
+                verificationStatus.textContent = 'If verification is pending for this address, look for a new code in your inbox.';
+                verificationCode.focus();
+            }
+        } catch (error) {
+            verificationStatus.textContent = error.message || 'Verification is temporarily unavailable.';
+        } finally { resendCode.disabled = button.disabled = false; }
+    }
+    document.getElementById('show-registration-verification')?.addEventListener('click', () => openVerification(document.getElementById('reg-email').value, 'Enter the code from your email or request a new code.'));
+    document.getElementById('close-registration-verification')?.addEventListener('click', () => verificationDialog.close());
+    resendCode?.addEventListener('click', () => void submitVerification(''));
+    verificationForm?.addEventListener('submit', event => {
+        event.preventDefault();
+        void submitVerification(verificationCode.value.trim());
+    });
     if (registerForm) {
         registerForm.addEventListener('submit', async (e) => {
             e.preventDefault();
@@ -563,19 +612,20 @@ document.addEventListener('DOMContentLoaded', async () => {
 
                 const registration = window.EcoTrackAdminRegistration;
                 if (!registration) throw new Error('Administrator registration is unavailable. Reload and try again.');
-                await registration.registerAdministrator(sb, { username, email, password }, {
+                const usesInvitation = document.getElementById('reg-workspace-mode')?.value === 'join';
+                const workspace = usesInvitation
+                    ? { inviteCode: document.getElementById('reg-invite-code').value }
+                    : { workspaceName: document.getElementById('reg-workspace-name').value };
+                const receipt = await registration.registerAdministrator(sb, { username, email, password, ...workspace }, {
                     invoke: window.electron?.invoke ? (channel, input) => window.electron.invoke(channel, input) : null
                 });
 
                 // Creating another administrator keeps the current administrator's session.
                 registerForm.reset();
-                registerForm.style.display = 'none';
-                if (loginForm) loginForm.style.display = 'block';
-                if (cardMainTitle) cardMainTitle.textContent = 'Welcome back!';
-                if (formSubtitle) formSubtitle.textContent = 'Enter your credentials to access your EcoTrack account.';
-                if (emailInput) emailInput.value = email.toLowerCase();
-                if (passwordInput) passwordInput.value = '';
-                showAlert('success', 'Administrator account created. The new administrator can now sign in with their email and password.');
+                document.getElementById('reg-workspace-mode')?.dispatchEvent(new Event('change'));
+                openVerification(email, receipt.emailSent
+                    ? 'Enter the code sent to your email address.'
+                    : 'Your account is pending. The email could not be sent yet. Request a new code to continue.');
 
             } catch (error) {
                 const msg = error.message || '';
@@ -593,6 +643,22 @@ document.addEventListener('DOMContentLoaded', async () => {
                 }
             }
         });
+    }
+
+    const workspaceMode = document.getElementById('reg-workspace-mode');
+    function setWorkspaceFields() {
+        const join = workspaceMode.value === 'join';
+        const name = document.getElementById('reg-workspace-name');
+        const invite = document.getElementById('reg-invite-code');
+        for (const [field, enabled] of [[name, !join], [invite, join]]) {
+            field.closest('label').classList.toggle('hidden', !enabled);
+            field.required = enabled;
+            field.disabled = !enabled;
+        }
+    }
+    if (workspaceMode) {
+        workspaceMode.addEventListener('change', setWorkspaceFields);
+        setWorkspaceFields();
     }
     await restoreSavedSession();
 });

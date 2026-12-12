@@ -1,166 +1,4 @@
 // ===== ECOTRACK SHARED UTILITIES =====
-const API_BASE = 'http://localhost:5000/api';
-
-
-// ===== SHARED STATE =====
-const appState = {
-  currentTemp: 0,
-  currentRotation: null,
-  batteryVoltage: 3.8,
-  batteryUsable: true,
-  rssi: 0,
-  isConnected: false,
-  historicalData: { temps: [], rotations: [], timestamps: [] },
-  isSleeping: true,
-  lastUpdate: Date.now(),
-  logMessages: [],
-  maxLogs: 50
-};
-
-// ===== API CALLS =====
-async function fetchAPI(endpoint, options = {}) {
-  try {
-    const url = `${API_BASE}${endpoint}`;
-    if (window.EcoNetwork) {
-      return await window.EcoNetwork.fetchJson(url, options);
-    }
-    const response = await fetch(url, options);
-    if (response.ok) {
-      return await response.json();
-    }
-  } catch (error) {
-    console.warn(`[shared.js] API Error on ${endpoint}:`, error.message);
-  }
-  return null;
-}
-
-async function postAPI(endpoint, data, options = {}) {
-  try {
-    const url = `${API_BASE}${endpoint}`;
-    const fetchOpts = {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
-      body: JSON.stringify(data),
-      ...options
-    };
-    if (window.EcoNetwork) {
-      return await window.EcoNetwork.fetchJson(url, fetchOpts);
-    }
-    const response = await fetch(url, fetchOpts);
-    if (response.ok) {
-      return await response.json();
-    }
-  } catch (error) {
-    console.warn(`[shared.js] API Error on POST ${endpoint}:`, error.message);
-  }
-  return null;
-}
-
-// ===== CONTROL SIMULATION =====
-// Mock data removed in favor of live telemetry.
-
-// Page loader removed.
-
-// ===== UTILITY FUNCTIONS =====
-function estimateACDial(temp) {
-  if (temp < 20) return 'Off';
-  if (temp < 24) return 'Eco';
-  if (temp < 28) return 'Active Cooling';
-  return 'Cold';
-}
-
-function getACDescription(acMode) {
-  const descriptions = {
-    'Off': 'No active cooling',
-    'Eco': 'Light cooling mode',
-    'Active Cooling': 'Standard cooling',
-    'Cold': 'Maximum cooling'
-  };
-  return descriptions[acMode] || 'Unknown';
-}
-
-function calculateEfficiency(temp) {
-  const optimal = 24;
-  const deviation = Math.abs(temp - optimal);
-  return Math.max(0, 100 - (deviation * 5));
-}
-
-function updateRSSIBars(rssi) {
-  const bars = document.querySelectorAll('#rssiBar div');
-  const signal = Math.max(0, Math.min(100, (rssi + 100) * 2));
-  const activeCount = Math.ceil((signal / 100) * 5);
-
-  bars.forEach((bar, i) => {
-    if (i < activeCount) {
-      bar.className = 'w-2 h-6 bg-cyan-500';
-    } else {
-      bar.className = 'w-2 h-6 bg-slate-700';
-    }
-  });
-}
-
-function updateConnectionStatus(isConnected) {
-  const statusDot = document.getElementById('statusDot');
-  const statusText = document.getElementById('statusText');
-  const sidebarStatus = document.getElementById('sidebarStatus');
-  const sidebarStatusText = document.getElementById('sidebarStatusText');
-
-  if (isConnected) {
-    statusDot && (statusDot.className = 'w-3 h-3 bg-green-500 rounded-full animate-pulse');
-    statusText && (statusText.textContent = 'Online');
-    sidebarStatus && (sidebarStatus.className = 'w-3 h-3 bg-green-500 rounded-full animate-pulse');
-    sidebarStatusText && (sidebarStatusText.textContent = 'Online');
-  } else {
-    statusDot && (statusDot.className = 'w-3 h-3 bg-red-500 rounded-full');
-    statusText && (statusText.textContent = 'Offline');
-    sidebarStatus && (sidebarStatus.className = 'w-3 h-3 bg-red-500 rounded-full');
-    sidebarStatusText && (sidebarStatusText.textContent = 'Offline');
-  }
-}
-
-function addLog(message) {
-  const timestamp = new Date().toLocaleTimeString();
-  const logEntry = `[${timestamp}] ${message}`;
-
-  appState.logMessages.push(logEntry);
-  if (appState.logMessages.length > appState.maxLogs) {
-    appState.logMessages.shift();
-  }
-
-  updateLogDisplay();
-}
-
-function updateLogDisplay() {
-  const logConsole = document.getElementById('logConsole');
-  if (logConsole) {
-    logConsole.innerHTML = appState.logMessages
-      .map(msg => `<div>${msg}</div>`)
-      .join('');
-    logConsole.scrollTop = logConsole.scrollHeight;
-  }
-}
-
-async function checkBackendConnection() {
-  let backendOk = false, supabaseOk = false;
-  try {
-    const backendUrl = window.ECOTRACK_CONFIG?.backendUrl || window.BACKEND_URL || 'http://localhost:5000';
-    backendOk = (await fetch(`${backendUrl}/api/health`)).ok;
-  } catch (_) {}
-  if (window.supabaseClient && window.ECOTRACK_CONFIG?.isSupabaseConfigured()) {
-    try {
-      await window.ecotrackAuthReady;
-      const { error } = await window.supabaseClient.from('nodes').select('id', { count: 'exact', head: true });
-      supabaseOk = !error;
-    } catch (_) {}
-  }
-  const connected = backendOk && supabaseOk, status = `${backendOk}:${supabaseOk}`;
-  if (appState.connectionHealth !== status) addLog(connected ? 'System Online: Connected to SQLite backend and Supabase'
-    : `System connection: SQLite backend ${backendOk ? 'online' : 'offline'}, Supabase ${supabaseOk ? 'online' : 'offline'}`);
-  appState.connectionHealth = status;
-  appState.isConnected = connected;
-  updateConnectionStatus(connected);
-}
-
 // ===== SESSION TIMEOUT & INACTIVITY WATCHER =====
 let _sessionTimeoutTimer = null;
 let _sessionWarningTimer = null;
@@ -171,7 +9,7 @@ function getSessionTimeoutSetting(user = null) {
     catch (_) { user = {}; }
   }
   // A local choice takes priority over profile data fetched later. Zero explicitly disables it.
-  for (const value of [localStorage.getItem('ecoTrack_session_timeout'), user?.session_timeout]) {
+  for (const value of [(window.EcoTrackAccountStorage || localStorage).getItem('ecoTrack_session_timeout'), user?.session_timeout]) {
     if (value === null || value === undefined) continue;
     const setting = String(value).trim().toLowerCase();
     if (setting === 'never' || setting === '0') return 'Never';
@@ -230,7 +68,8 @@ function initSessionTimeoutWatcher() {
     window.addEventListener(event, resetSessionTimeoutTimer, { passive: true });
   });
   window.addEventListener('storage', event => {
-    if (event.key === 'ecoTrack_session_timeout' || event.key === 'ecoTrack_profile_user') resetSessionTimeoutTimer();
+    const timeoutKey = window.EcoTrackAccountStorage ? window.EcoTrackAccountStorage.key('ecoTrack_session_timeout') : 'ecoTrack_session_timeout';
+    if (event.key === timeoutKey || event.key === 'ecoTrack_profile_user') resetSessionTimeoutTimer();
   });
   resetSessionTimeoutTimer();
 }
@@ -356,7 +195,7 @@ function saveViolationToAuditHistory(notif) {
 function clearStoredViolationAuditHistory() {
   try {
     localStorage.removeItem(ECOTRACK_VIOLATION_AUDIT_KEY);
-    localStorage.removeItem('ecoTrack_violationAuditHistory');
+    (window.EcoTrackAccountStorage || localStorage).removeItem('ecoTrack_violationAuditHistory');
   } catch (_) {}
 }
 
@@ -366,15 +205,15 @@ function removeViolationFromAuditHistory(notifId) {
     const history = getStoredViolationAuditHistory();
     const updated = history.filter(h => String(h.id) !== String(notifId) && String(h.pbId) !== String(notifId));
     localStorage.setItem(ECOTRACK_VIOLATION_AUDIT_KEY, JSON.stringify(updated));
-    localStorage.setItem('ecoTrack_violationAuditHistory', JSON.stringify(updated));
+    (window.EcoTrackAccountStorage || localStorage).setItem('ecoTrack_violationAuditHistory', JSON.stringify(updated));
   } catch (_) {}
 }
 
 // Auto-purge stale violation history on initialization (requested reset)
 try {
-  if (!localStorage.getItem('ecoTrack_violationHistoryCleaned_v1')) {
+  if (!(window.EcoTrackAccountStorage || localStorage).getItem('ecoTrack_violationHistoryCleaned_v1')) {
     clearStoredViolationAuditHistory();
-    localStorage.setItem('ecoTrack_violationHistoryCleaned_v1', 'true');
+    (window.EcoTrackAccountStorage || localStorage).setItem('ecoTrack_violationHistoryCleaned_v1', 'true');
   }
 } catch (_) {}
 

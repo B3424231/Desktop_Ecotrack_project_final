@@ -20,6 +20,12 @@ before(async()=>{
  INSERT INTO staff(id,name,room_id) VALUES('assigned','Assigned','r1'),('foreign','Other room','r2');`);
  for(const name of ['20261026085912_cloud_rule_evidence_storage.sql','20261026090050_cloud_rule_measurement_processing.sql','20261026090112_cloud_rule_capability_and_legacy_delivery.sql']) await db.exec(fs.readFileSync('supabase/migrations/'+name,'utf8'));
  await db.exec(fs.readFileSync('supabase/migrations/20261026091559_cloud_rule_notification_handoff_guard.sql','utf8'));
+ await db.exec("ALTER TABLE telemetry ADD COLUMN control_snapshot jsonb");
+ const stateTime=fs.readFileSync('supabase_ac_recording_migration.sql','utf8').split('CREATE OR REPLACE FUNCTION ecotrack_private.analytics_snapshot_power')[0];
+ await db.exec(stateTime.slice(stateTime.indexOf('CREATE OR REPLACE FUNCTION ecotrack_private.analytics_state_time')));
+ for(const migration of ['20261020085939_atomic_rule_workflows.sql','20261030150000_rule_measurement_optional_event_type.sql','20261110142500_rule_ir_setpoint_source.sql']) {
+  await db.exec(fs.readFileSync('supabase/migrations/'+migration,'utf8'));
+ }
 });
 after(async()=>{if(db)await db.close();});
 beforeEach(async()=>{await db.exec("DELETE FROM notifications;DELETE FROM mobile_notifications;DELETE FROM ecotrack_private.rule_evidence;DELETE FROM rule_nodes;DELETE FROM rules;DELETE FROM telemetry;UPDATE nodes SET room_id='r1',last_measurement_at=NULL;UPDATE ecotrack_device_state SET last_seen=clock_timestamp(),sleeping_until=NULL;INSERT INTO rules(id,type,condition,value,unit,duration) VALUES('r','temperature','above',28,'°C',0);");});
@@ -79,4 +85,89 @@ test('an older desktop or stale inventory cannot duplicate a cloud-owned rule ev
  assert.equal(await count(),1);
  await db.exec("UPDATE nodes SET last_measurement_report_id=NULL;INSERT INTO notifications(id,date,time,content,rule_id,node_id,type) VALUES('local-only','2026-10-26','10:00','local sensor','r','n1','temperature')");
  assert.equal(await count(),2);
+});
+
+test('an opted-in IR setpoint rule fires after five continuous minutes of received settings',async()=>{
+ await db.exec("UPDATE rules SET temperature_source='ir_setpoint', value=24, duration=5");
+ const end=Date.now()-1500;
+ const capture=new Date(end-360000).toISOString();
+ const snapshot=(temp,at=capture)=>({observed_remote_state:{temp},observed_remote_at:capture,observed_remote_field_at:{temp:at}});
+ const observed=(msAgo,control_snapshot)=>({temperature:null,battery:3.8,rotation_rpm:null,rotation_quality:'missing',
+   interval_seconds:120,observed_at:new Date(end-msAgo).toISOString(),control_snapshot});
+ await sample(0,observed(300000,snapshot(25)));
+ await sample(0,observed(200000,snapshot(25)));
+ await sample(0,observed(100000,snapshot(25)));
+ assert.equal(await count(),0);
+ await sample(0,observed(0,snapshot(25)));
+ assert.equal(await count(),1);
+ assert.match((await db.query('SELECT content FROM notifications')).rows[0].content,/IR setpoint above 24°C \(was 25°C\)/);
+ assert.equal(await count('mobile_notifications'),2);
+ await sample(0,observed(0,snapshot(25)));
+ assert.equal(await count(),1);
+});
+
+test('IR-only rules ignore physical temperature, exact thresholds, and future setpoints',async()=>{
+ await db.exec("UPDATE rules SET temperature_source='ir_setpoint', value=24");
+ const now=Date.now();
+ const from=new Date(now-60000).toISOString(), future=new Date(now+30000).toISOString();
+ const at=new Date(now-8000).toISOString();
+ await sample(0,{observed_at:at,control_snapshot:{desired_state:{temp:30},commanded_at:from}});
+ await sample(0,{observed_at:new Date(now-6000).toISOString(),control_snapshot:{observed_remote_state:{temp:24},observed_remote_at:from}});
+ await sample(0,{observed_at:new Date(now-4000).toISOString(),control_snapshot:{observed_remote_state:{temp:25},observed_remote_at:from,observed_remote_field_at:{temp:future}}});
+ assert.equal(await count(),0);
+ await db.exec("UPDATE rules SET temperature_source='measured',value=24");
+ await sample(0,{temperature:null,control_snapshot:{observed_remote_state:{temp:30},observed_remote_at:from}});
+ assert.equal(await count(),0);
+});
+
+test('live IR rules use verified setpoints and heartbeat duration even when the measurement queue is empty',async()=>{
+ await db.exec(`ALTER TABLE nodes ADD COLUMN monitor_aircon_id text;
+  ALTER TABLE ecotrack_device_state ADD COLUMN capabilities jsonb, ADD COLUMN latest_ir jsonb;
+  CREATE TABLE aircons(id text PRIMARY KEY,controller_node_id text,node_id text);
+  CREATE TABLE ecotrack_device_commands(id text PRIMARY KEY,node_id text,kind text,status text,
+   acknowledged_at timestamptz,payload jsonb,result jsonb);
+  UPDATE nodes SET monitor_aircon_id='ac-one' WHERE id='n1';
+  UPDATE ecotrack_device_state SET last_seen=NULL WHERE node_id='n1';
+  INSERT INTO aircons VALUES('ac-one','n1',NULL);
+  UPDATE rules SET temperature_source='ir_setpoint',value=24,duration=1;
+  INSERT INTO rule_nodes VALUES('r','n1');`);
+ await db.exec(fs.readFileSync('supabase/migrations/20261110155200_evaluate_live_ir_setpoint_rules.sql','utf8'));
+ const end=Date.now()-1000;
+ const iso=ago=>new Date(end-ago*1000).toISOString();
+ const frame=(temp,time)=>({protocol:'TCL112AC',raw_count:227,frame_kind:'full_state',
+  state:{temp},received_at:iso(time),field_at:{temp:iso(time)}});
+ const heartbeat=(ago,latest=frame(26,40),sleeping=null)=>db.query(`UPDATE ecotrack_device_state
+  SET last_seen=$1,latest_ir=$2::jsonb,capabilities='{"ir_receiver":true,"ir_transmitter":true}',sleeping_until=$3 WHERE node_id='n1'`,
+  [iso(ago),JSON.stringify(latest),sleeping]);
+ const transmit=(id,temp,when,status='completed',asset='ac-one')=>db.query(
+  "INSERT INTO ecotrack_device_commands VALUES($1,'n1','ac_intent',$2,$3,$4::jsonb,$5::jsonb)",
+  [id,status,iso(when),JSON.stringify({aircon_id:asset}),JSON.stringify({aircon_id:asset,command_id:id,
+   success:true,delivery_status:'transmitted',state:{temp}})]);
+ await transmit('received-27',27,35);
+ await transmit('queued-30',30,25,'queued');
+ await transmit('other-31',31,24,'completed','another-ac');
+ await heartbeat(20);
+ assert.equal(await count(),0);
+ const started=await db.query("SELECT started_at FROM ecotrack_private.rule_evidence WHERE rule_id='r'");
+ assert.equal(new Date(started.rows[0].started_at).toISOString(),iso(20));
+ await heartbeat(10);
+ assert.equal(await count(),0);
+ // Simulate the previous 50 seconds of a qualifying run while retaining a fresh last heartbeat.
+ await db.query("UPDATE ecotrack_private.rule_evidence SET started_at=$1 WHERE rule_id='r'",[iso(60)]);
+ await heartbeat(0);
+ assert.equal(await count(),1);
+ assert.match((await db.query('SELECT content FROM notifications')).rows[0].content,/IR setpoint above 24°C \(was 27°C\)/);
+ assert.equal(await count('mobile_notifications'),2);
+ assert.equal(await count('telemetry'),0,'Heartbeat evaluation must not create a history row');
+ assert.equal((await db.query("SELECT last_measurement_at FROM nodes WHERE id='n1'")).rows[0].last_measurement_at,null);
+ await heartbeat(0);
+ assert.equal(await count(),1,'Duplicate heartbeats must not duplicate an alert');
+ await heartbeat(-.2,frame(23,-.1));
+ assert.equal((await db.query("SELECT started_at FROM ecotrack_private.rule_evidence WHERE rule_id='r'")).rows[0].started_at,null,
+  'A newer IR-received setpoint supersedes the transmission and resets the rule');
+ await sample(0,{temperature:40,control_snapshot:{observed_remote_state:{temp:40},observed_remote_at:iso(30)}});
+ assert.equal(await count(),1,'Archived readings must not advance a live IR rule');
+ await db.exec("UPDATE rules SET temperature_source='measured',duration=0");
+ await sample(0,{temperature:30,observed_at:new Date(Date.now()+500).toISOString()});
+ assert.equal(await count(),2,'Measured temperature rules still evaluate actual telemetry');
 });

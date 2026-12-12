@@ -1,13 +1,12 @@
 // ===== GLOBAL NOTIFICATION & RULES MONITORING SYSTEM =====
 // This script is included on all EcoTrack pages to provide background rule monitoring and alert notifications.
 
-let globalTriggeredCount = 0;
 let globalNotificationBadgeRequest = 0;
 const locallyProducedNotificationIds = new Set();
 const globalNotificationsInFlight = new Set();
 // Shared across pages so saved inbox events produce one system alert.
 function notificationAlertState(key) {
-  try { return JSON.parse(localStorage.getItem(key) || 'null'); } catch (_) { return null; }
+  try { return JSON.parse((window.EcoTrackAccountStorage || localStorage).getItem(key) || 'null'); } catch (_) { return null; }
 }
 function observeInboxNotifications(records, readState) {
   const key = 'ecoTrackInboxAlertState';
@@ -25,7 +24,7 @@ function observeInboxNotifications(records, readState) {
     if (active && !readState[id] && (newEvent || delivered[id] === false)) alerts.push(row);
   }
   // The first successful read seeds history; opening a page must not replay it.
-  localStorage.setItem(key, JSON.stringify(next));
+  (window.EcoTrackAccountStorage || localStorage).setItem(key, JSON.stringify(next));
   alerts.forEach(row => triggerGlobalNotification(row.content || '', row));
 }
 function completeGlobalNotificationDelivery(signature, success) {
@@ -33,14 +32,12 @@ function completeGlobalNotificationDelivery(signature, success) {
   const key = 'ecoTrackGlobalAlertDelivery';
   const delivered = notificationAlertState(key) || {};
   delivered[signature] = success;
-  localStorage.setItem(key, JSON.stringify(delivered));
+  (window.EcoTrackAccountStorage || localStorage).setItem(key, JSON.stringify(delivered));
   globalNotificationsInFlight.delete(signature);
 }
 let _cachedRules = null;
 let _cachedRuleNodes = null;
 let _lastRulesFetchTime = 0;
-const _ruleViolationTracking = {};
-const _recentTriggeredKeys = new Set();
 let cloudRuleCapability = null;
 let cloudRuleCapabilityUntil = 0;
 let cloudRuleCapabilityRead = null;
@@ -85,7 +82,7 @@ window.addEventListener('rules:updated', () => {
 function renderSidebarNotificationBadge(count) {
   const badge = document.getElementById('notificationBadge');
   if (!badge) return;
-  const unreadCount = localStorage.getItem('ecoTrack_notifications_enabled') === 'false' ? 0 : count;
+  const unreadCount = (window.EcoTrackAccountStorage || localStorage).getItem('ecoTrack_notifications_enabled') === 'false' ? 0 : count;
   const visible = unreadCount > 0;
   badge.classList.toggle('hidden', !visible);
   badge.style.display = visible ? 'inline-flex' : 'none';
@@ -101,7 +98,7 @@ function renderSidebarNotificationBadge(count) {
 function observeScheduleNotifications(records, readState) {
   const key = 'ecoTrackScheduleNotificationStatuses';
   let saved;
-  try { saved = JSON.parse(localStorage.getItem(key) || 'null'); } catch (_) { saved = null; }
+  try { saved = JSON.parse((window.EcoTrackAccountStorage || localStorage).getItem(key) || 'null'); } catch (_) { saved = null; }
   const initialized = saved && typeof saved === 'object';
   const states = initialized ? saved : {};
   const alerts = [];
@@ -121,8 +118,8 @@ function observeScheduleNotifications(records, readState) {
     states[id] = status;
   }
   try {
-    localStorage.setItem(key, JSON.stringify(states));
-    if (changedRead) localStorage.setItem('ecoTrackNotificationReadState', JSON.stringify(readState));
+    (window.EcoTrackAccountStorage || localStorage).setItem(key, JSON.stringify(states));
+    if (changedRead) (window.EcoTrackAccountStorage || localStorage).setItem('ecoTrackNotificationReadState', JSON.stringify(readState));
   } catch (_) {}
   alerts.forEach(row => triggerGlobalNotification('Command schedule needs attention.', row));
 }
@@ -131,10 +128,10 @@ async function updateGlobalNotificationBadge() {
   const request = ++globalNotificationBadgeRequest;
   if (window._notificationInboxMutations) return;
   const revision = window._notificationInboxRevision || 0;
-  const storedRevision = localStorage.getItem('ecoTrackNotificationInboxRevision');
+  const storedRevision = (window.EcoTrackAccountStorage || localStorage).getItem('ecoTrackNotificationInboxRevision');
   const isCurrent = () => request === globalNotificationBadgeRequest && !window._notificationInboxMutations &&
-    revision === (window._notificationInboxRevision || 0) && storedRevision === localStorage.getItem('ecoTrackNotificationInboxRevision');
-  const isNotifEnabled = localStorage.getItem('ecoTrack_notifications_enabled') !== 'false';
+    revision === (window._notificationInboxRevision || 0) && storedRevision === (window.EcoTrackAccountStorage || localStorage).getItem('ecoTrackNotificationInboxRevision');
+  const isNotifEnabled = (window.EcoTrackAccountStorage || localStorage).getItem('ecoTrack_notifications_enabled') !== 'false';
 
   if (!isNotifEnabled) {
     renderSidebarNotificationBadge(0);
@@ -152,7 +149,7 @@ async function updateGlobalNotificationBadge() {
   }
 
   try {
-    const readState = JSON.parse(localStorage.getItem('ecoTrackNotificationReadState') || '{}');
+    const readState = JSON.parse((window.EcoTrackAccountStorage || localStorage).getItem('ecoTrackNotificationReadState') || '{}');
     
     let records = [];
     let ipcLoaded = false;
@@ -190,7 +187,7 @@ async function updateGlobalNotificationBadge() {
     
     if (!isCurrent() || !loaded) return;
     // Re-check after async query
-    if (localStorage.getItem('ecoTrack_notifications_enabled') === 'false') {
+    if ((window.EcoTrackAccountStorage || localStorage).getItem('ecoTrack_notifications_enabled') === 'false') {
       renderSidebarNotificationBadge(0);
       const headerBadge = document.getElementById('headerNotificationBadge');
       if (headerBadge) { headerBadge.classList.add('hidden'); headerBadge.style.display = 'none'; }
@@ -201,7 +198,7 @@ async function updateGlobalNotificationBadge() {
 
     observeScheduleNotifications(records, readState);
     observeInboxNotifications(records, readState);
-    globalTriggeredCount = records.filter(notification => 
+    const globalTriggeredCount = records.filter(notification =>
       notification.triggered &&
       notification.is_dismissed_from_inbox !== true &&
       !(notification.content && String(notification.content).startsWith('__INBOX_DISMISSED__|||')) &&
@@ -253,9 +250,9 @@ function dismissGlobalNotification() {
     try {
       const parsed = JSON.parse(pending);
       if (parsed.notif) {
-        const readState = JSON.parse(localStorage.getItem('ecoTrackNotificationReadState') || '{}');
+        const readState = JSON.parse((window.EcoTrackAccountStorage || localStorage).getItem('ecoTrackNotificationReadState') || '{}');
         readState[String(parsed.notif)] = true;
-        localStorage.setItem('ecoTrackNotificationReadState', JSON.stringify(readState));
+        (window.EcoTrackAccountStorage || localStorage).setItem('ecoTrackNotificationReadState', JSON.stringify(readState));
         updateGlobalNotificationBadge();
       }
     } catch (_) {}
@@ -265,6 +262,15 @@ function dismissGlobalNotification() {
 // Universal notification navigation helper: restores Electron window on Windows,
 // persists navigation context, and either directs to Notification.html or opens the modal dynamically
 function navigateToNotification(navContext = {}) {
+  if (String(navContext.id || '').startsWith('energy-budget:')) {
+    try {
+      const target=JSON.parse(decodeURIComponent(navContext.id.slice('energy-budget:'.length)));
+      if (/^\d{4}-\d{2}-\d{2}$/.test(target.date) && ['daily','weekly','monthly'].includes(target.period) && ['extra_trees','random_forest','xgboost'].includes(target.model)) {
+        window.location.href='sensor-logs.html?'+new URLSearchParams(target)+'#energyBudgetPanel';return;
+      }
+    } catch (_) {}
+    return;
+  }
   // 1. Restore & focus Electron window via IPC
   try {
     if (window.electron && typeof window.electron.send === 'function') {
@@ -299,7 +305,7 @@ function navigateToNotification(navContext = {}) {
   } catch (_) {}
 
   try {
-    localStorage.setItem('ecoTrack_pendingNotificationNav', JSON.stringify(navPayload));
+    (window.EcoTrackAccountStorage || localStorage).setItem('ecoTrack_pendingNotificationNav', JSON.stringify(navPayload));
   } catch (_) {}
 
   // 2. Check if we are ALREADY on Notification.html
@@ -328,7 +334,7 @@ window.navigateToNotification = navigateToNotification;
 // Function to trigger global notification from any page
 function triggerGlobalNotification(message, notifContext = {}) {
   // Check if notifications are disabled/muted by user BEFORE doing anything
-  if (localStorage.getItem('ecoTrack_notifications_enabled') === 'false') {
+  if ((window.EcoTrackAccountStorage || localStorage).getItem('ecoTrack_notifications_enabled') === 'false') {
     return;
   }
   const notificationId = notifContext.id || notifContext.notif_id;
@@ -343,7 +349,7 @@ function triggerGlobalNotification(message, notifContext = {}) {
     globalNotificationsInFlight.add(signature);
     // Persist an unfinished attempt so a crash/navigation cannot lose the alert.
     delivered[signature] = false;
-    localStorage.setItem(key, JSON.stringify(delivered));
+    (window.EcoTrackAccountStorage || localStorage).setItem(key, JSON.stringify(delivered));
   }
 
   // Retries are driven by the polling timer, never by recursive inbox reads.
@@ -374,7 +380,7 @@ function triggerGlobalNotification(message, notifContext = {}) {
     timestamp: Date.now()
   };
   try { sessionStorage.setItem('pendingNav', JSON.stringify(navData)); } catch (_) {}
-  try { localStorage.setItem('ecoTrack_pendingNotificationNav', JSON.stringify(navData)); } catch (_) {}
+  try { (window.EcoTrackAccountStorage || localStorage).setItem('ecoTrack_pendingNotificationNav', JSON.stringify(navData)); } catch (_) {}
 
   // Update redirect link on the global notification popup dialog
   const dialog = document.getElementById('globalNotificationDialog');
@@ -469,11 +475,6 @@ function triggerGlobalNotification(message, notifContext = {}) {
       window.renderComplianceChart();
     }
   } catch (_) {}
-}
-
-// Get current triggered count
-function getTriggeredNotificationCount() {
-  return globalTriggeredCount;
 }
 
 // Ensure resetting just forces a sync
@@ -605,16 +606,16 @@ function notificationViolationElapsed(sample, node, rule, scope, startKey, alert
     rule.start_date, rule.end_date, rule.start_time, rule.end_time, scope,
     sample.source, sample.monitoring_id, sample.boot_id, sample.calibration_id]);
   let previous;
-  try { previous = JSON.parse(localStorage.getItem(evidenceKey) || 'null'); } catch (_) {}
+  try { previous = JSON.parse((window.EcoTrackAccountStorage || localStorage).getItem(evidenceKey) || 'null'); } catch (_) {}
   const valid = previous && previous.signature === signature && Number.isFinite(previous.observed) &&
     Number.isFinite(previous.start) && previous.start <= previous.observed;
   if (valid && observed < previous.observed) return null;
   const continuous = valid && (observed === previous.observed || cadence && previous.cadence &&
     observed - previous.observed <= 1.5 * Math.min(cadence, previous.cadence));
   const start = continuous ? previous.start : observed;
-  if (!continuous) localStorage.removeItem(alertKey);
-  localStorage.setItem(startKey, String(start));
-  localStorage.setItem(evidenceKey, JSON.stringify({ observed, start, cadence, signature }));
+  if (!continuous) (window.EcoTrackAccountStorage || localStorage).removeItem(alertKey);
+  (window.EcoTrackAccountStorage || localStorage).setItem(startKey, String(start));
+  (window.EcoTrackAccountStorage || localStorage).setItem(evidenceKey, JSON.stringify({ observed, start, cadence, signature }));
   // Repeated polls cannot add time to an unchanged observation.
   return cadence || Number(rule.duration) === 0 ? observed - start : null;
 }
@@ -685,6 +686,13 @@ async function evaluateTelemetryAgainstRules(telemetry) {
   const currentNode = nodeMap[telemetry.pb_id] || nodeMap[telemetry.node_id] || nodeMap[telemetry.id] || nodeMap[controlName];
   if (await cloudOwnsRuleSample(currentNode)) return;
   const evidenceId = currentNode?.id || telemetry.pb_id || telemetry.id || controlName;
+  const evidenceStorage = window.EcoTrackAccountStorage || localStorage;
+  function clearEvidence(ruleId) {
+    const key = `${ruleId}_${evidenceId}`;
+    evidenceStorage.removeItem(`ecoTrack_violation_start_${key}`);
+    evidenceStorage.removeItem(`ecoTrack_violation_start_${key}_evidence`);
+    evidenceStorage.removeItem(`ecoTrack_alert_triggered_${key}`);
+  }
   const assignedRoomId = (currentNode && currentNode.room_id)
     ? String(currentNode.room_id).trim()
     : (telemetry.room_id ? String(telemetry.room_id).trim() : '');
@@ -692,12 +700,7 @@ async function evaluateTelemetryAgainstRules(telemetry) {
   if (!assignedRoomId) {
     // Control is in the Available AC Controls lobby (unassigned).
     // Clean up any stale violation timers and skip evaluation completely!
-    for (const r of rules) {
-      const vKey = `${r.id}_${evidenceId}`;
-      localStorage.removeItem(`ecoTrack_violation_start_${vKey}`);
-      localStorage.removeItem(`ecoTrack_violation_start_${vKey}_evidence`);
-      localStorage.removeItem(`ecoTrack_alert_triggered_${vKey}`);
-    }
+    for (const rule of rules) clearEvidence(rule.id);
     return;
   }
 
@@ -712,33 +715,22 @@ async function evaluateTelemetryAgainstRules(telemetry) {
     !['offline', 'sleeping'].includes(telemetry.connection_status);
   if (!notificationSampleFresh(telemetry, currentNode, nowMs) ||
       (monitoring ? !monitorMatches : notificationHardwareConnection(hardware, nowMs) !== 'online')) {
-    for (const rule of rules) {
-      const key = `${rule.id}_${evidenceId}`;
-      localStorage.removeItem(`ecoTrack_violation_start_${key}`);
-      localStorage.removeItem(`ecoTrack_violation_start_${key}_evidence`);
-      localStorage.removeItem(`ecoTrack_alert_triggered_${key}`);
-    }
+    for (const rule of rules) clearEvidence(rule.id);
     return;
   }
 
   for (const rule of rules) {
-    const clearEvidence = () => {
-      localStorage.removeItem(`ecoTrack_violation_start_${rule.id}_${evidenceId}`);
-      localStorage.removeItem(`ecoTrack_violation_start_${rule.id}_${evidenceId}_evidence`);
-      localStorage.removeItem(`ecoTrack_alert_triggered_${rule.id}_${evidenceId}`);
-    };
+    // IR setpoint rules use cloud observations and duration evidence.
+    if (rule.type === 'temperature' && rule.temperature_source === 'ir_setpoint') { clearEvidence(rule.id); continue; }
     // Strictly skip disabled rules
     if (!rule.enabled || rule.enabled === false || rule.enabled === 'false' || rule.enabled === 0 || rule.enabled === '0') {
-      const violationKey = `${rule.id}_${evidenceId}`;
-      localStorage.removeItem(`ecoTrack_violation_start_${violationKey}`);
-      localStorage.removeItem(`ecoTrack_violation_start_${violationKey}_evidence`);
-      localStorage.removeItem(`ecoTrack_alert_triggered_${violationKey}`);
+      clearEvidence(rule.id);
       continue;
     }
 
     // Check optional schedule
     if (!isRuleWithinSchedule(rule, now)) {
-      clearEvidence();
+      clearEvidence(rule.id);
       continue;
     }
 
@@ -747,7 +739,7 @@ async function evaluateTelemetryAgainstRules(telemetry) {
     // 2. ROOM MATCH RESTRICTION:
     // If the rule is associated with a specific room, this control MUST belong to that room in the AC Control Interface!
     if (ruleRoomId && assignedRoomId !== ruleRoomId) {
-      clearEvidence();
+      clearEvidence(rule.id);
       continue;
     }
 
@@ -771,7 +763,7 @@ async function evaluateTelemetryAgainstRules(telemetry) {
         tn === controlName || tn === telemetry.id || tn === telemetry.pb_id ||
         (currentNode && (tn === currentNode.id || tn === currentNode.name))
       );
-      if (!matchesControl) { clearEvidence(); continue; }
+      if (!matchesControl) { clearEvidence(rule.id); continue; }
     }
 
     let isViolated = false;
@@ -782,9 +774,9 @@ async function evaluateTelemetryAgainstRules(telemetry) {
 
     if (rule.type === 'temperature') {
       const rawTemp = telemetry.temp ?? telemetry.temperature;
-      if (rawTemp === null || rawTemp === undefined || rawTemp === '') { clearEvidence(); continue; }
+      if (rawTemp === null || rawTemp === undefined || rawTemp === '') { clearEvidence(rule.id); continue; }
       let currentTemp = Number(rawTemp);
-      if (!Number.isFinite(currentTemp)) { clearEvidence(); continue; }
+      if (!Number.isFinite(currentTemp)) { clearEvidence(rule.id); continue; }
 
       let compareVal = thresholdVal;
       if (rule.unit === '°F') {
@@ -802,9 +794,9 @@ async function evaluateTelemetryAgainstRules(telemetry) {
         else if (rule.condition === 'equals') violationReason = `Temperature equals ${thresholdVal}${unit}`;
       }
     } else if (rule.type === 'battery') {
-      if (telemetry.battery === null || telemetry.battery === undefined || telemetry.battery === '') { clearEvidence(); continue; }
+      if (telemetry.battery === null || telemetry.battery === undefined || telemetry.battery === '') { clearEvidence(rule.id); continue; }
       let currentBatt = Number(telemetry.battery);
-      if (!Number.isFinite(currentBatt)) { clearEvidence(); continue; }
+      if (!Number.isFinite(currentBatt)) { clearEvidence(rule.id); continue; }
 
       if (currentBatt <= 5.0) {
         currentBatt = Math.round((currentBatt / 4.2) * 100);
@@ -827,7 +819,7 @@ async function evaluateTelemetryAgainstRules(telemetry) {
         [assignedRoomId, [...targetNodeNames].sort()], startKey, alertKey);
 
       if (elapsedViolationTime !== null && elapsedViolationTime >= durationMs) {
-        const lastAlertTime = Number(localStorage.getItem(alertKey)) || 0;
+        const lastAlertTime = Number((window.EcoTrackAccountStorage || localStorage).getItem(alertKey)) || 0;
         const repeatIntervalMs = Math.max(durationMs, 60 * 1000);
 
         if ((!lastAlertTime || (nowMs - lastAlertTime) >= repeatIntervalMs) && !ruleNotificationPending.has(violationKey)) {
@@ -854,7 +846,7 @@ async function evaluateTelemetryAgainstRules(telemetry) {
             }
             if (typeof saved?.id !== 'string' || !saved.id.trim()) throw new Error('Database did not confirm a saved notification');
             const notifId = saved.id;
-            localStorage.setItem(alertKey, String(nowMs));
+            (window.EcoTrackAccountStorage || localStorage).setItem(alertKey, String(nowMs));
             console.log(`[EcoTrack Rules Engine] Alert triggered after ${durationMins} min duration for ${controlName}: ${fullContent}`);
 
             const auditEntry = {
@@ -875,9 +867,9 @@ async function evaluateTelemetryAgainstRules(telemetry) {
               auditSaveFn(auditEntry);
             } else {
               try {
-                const hist = JSON.parse(localStorage.getItem('ecoTrack_violationAuditHistory') || '[]');
+                const hist = JSON.parse((window.EcoTrackAccountStorage || localStorage).getItem('ecoTrack_violationAuditHistory') || '[]');
                 hist.unshift(auditEntry);
-                localStorage.setItem('ecoTrack_violationAuditHistory', JSON.stringify(hist.slice(0, 500)));
+                (window.EcoTrackAccountStorage || localStorage).setItem('ecoTrack_violationAuditHistory', JSON.stringify(hist.slice(0, 500)));
               } catch (_) {}
             }
 
@@ -912,9 +904,9 @@ async function evaluateTelemetryAgainstRules(telemetry) {
         }
       }
     } else {
-      localStorage.removeItem(startKey);
-      localStorage.removeItem(startKey + '_evidence');
-      localStorage.removeItem(alertKey);
+      (window.EcoTrackAccountStorage || localStorage).removeItem(startKey);
+      (window.EcoTrackAccountStorage || localStorage).removeItem(startKey + '_evidence');
+      (window.EcoTrackAccountStorage || localStorage).removeItem(alertKey);
     }
   }
 }
@@ -1049,12 +1041,9 @@ function formatScheduleTimeDisplay(value, fallback = '06:00 AM') {
 
 async function checkControlSchedules(forceRefresh = false) {
   const sb = window.supabaseClient || window.sb;
-  if (!sb || localStorage.getItem('ecoTrack_notifications_enabled') === 'false') return;
+  if (!sb || (window.EcoTrackAccountStorage || localStorage).getItem('ecoTrack_notifications_enabled') === 'false') return;
 
   const now = new Date();
-  const currentHH = String(now.getHours()).padStart(2, '0');
-  const currentMM = String(now.getMinutes()).padStart(2, '0');
-  const currentHHMM = `${currentHH}:${currentMM}`;
   const nowMinutes = now.getHours() * 60 + now.getMinutes();
   const todayDateStr = now.toISOString().split('T')[0];
   const nowMs = now.getTime();
@@ -1139,7 +1128,7 @@ async function checkControlSchedules(forceRefresh = false) {
         : nowMinutes >= wakeMinutes || nowMinutes < sleepMinutes);
       if (isWakeDue) {
         const wakeKey = `ecoTrack_notif_wake_${node.id || nodeName}_${todayDateStr}_${normWake}`;
-        const hasLocalWake = localStorage.getItem(wakeKey);
+        const hasLocalWake = (window.EcoTrackAccountStorage || localStorage).getItem(wakeKey);
         const hasDbWake = todayNotifs.some(n =>
           n.content &&
           n.content.includes(nodeName) &&
@@ -1147,7 +1136,7 @@ async function checkControlSchedules(forceRefresh = false) {
         );
 
         if (!hasLocalWake && !hasDbWake) {
-          localStorage.setItem(wakeKey, 'pending_' + Date.now());
+          (window.EcoTrackAccountStorage || localStorage).setItem(wakeKey, 'pending_' + Date.now());
 
           const notifId = `notif_wake_${(node.id || nodeName).replace(/[^a-zA-Z0-9]/g, '')}_${Date.now()}`;
           const messageText = `Control Wake Up: Control ${nodeName} in ${roomName} is online during its wake schedule (${wakeDisplay}).`;
@@ -1177,7 +1166,7 @@ async function checkControlSchedules(forceRefresh = false) {
               if (data && data.id) insertedId = data.id;
             }
 
-            localStorage.setItem(wakeKey, 'true');
+            (window.EcoTrackAccountStorage || localStorage).setItem(wakeKey, 'true');
 
             triggerGlobalNotification(fullContent, {
               id: insertedId,
@@ -1190,11 +1179,11 @@ async function checkControlSchedules(forceRefresh = false) {
               window.loadNotificationMessages();
             }
           } catch (e) {
-            localStorage.removeItem(wakeKey);
+            (window.EcoTrackAccountStorage || localStorage).removeItem(wakeKey);
             console.warn('[Schedule Wake Notification Error]:', e.message);
           }
         } else if (!hasLocalWake && hasDbWake) {
-          localStorage.setItem(wakeKey, 'true');
+          (window.EcoTrackAccountStorage || localStorage).setItem(wakeKey, 'true');
         }
       }
 
@@ -1206,7 +1195,7 @@ async function checkControlSchedules(forceRefresh = false) {
 
       if (isSleepDue) {
         const sleepKey = `ecoTrack_notif_sleep_${node.id || nodeName}_${todayDateStr}_${normSleep}`;
-        const hasLocalSleep = localStorage.getItem(sleepKey);
+        const hasLocalSleep = (window.EcoTrackAccountStorage || localStorage).getItem(sleepKey);
         const hasDbSleep = todayNotifs.some(n =>
           n.content &&
           n.content.includes(nodeName) &&
@@ -1214,7 +1203,7 @@ async function checkControlSchedules(forceRefresh = false) {
         );
 
         if (!hasLocalSleep && !hasDbSleep) {
-          localStorage.setItem(sleepKey, 'pending_' + Date.now());
+          (window.EcoTrackAccountStorage || localStorage).setItem(sleepKey, 'pending_' + Date.now());
 
           const notifId = `notif_sleep_${(node.id || nodeName).replace(/[^a-zA-Z0-9]/g, '')}_${Date.now()}`;
           const messageText = `Control Sleep Schedule: Control ${nodeName} in ${roomName} has reported scheduled sleep (${sleepDisplay}).`;
@@ -1244,7 +1233,7 @@ async function checkControlSchedules(forceRefresh = false) {
               if (data && data.id) insertedId = data.id;
             }
 
-            localStorage.setItem(sleepKey, 'true');
+            (window.EcoTrackAccountStorage || localStorage).setItem(sleepKey, 'true');
 
             triggerGlobalNotification(fullContent, {
               id: insertedId,
@@ -1257,11 +1246,11 @@ async function checkControlSchedules(forceRefresh = false) {
               window.loadNotificationMessages();
             }
           } catch (e) {
-            localStorage.removeItem(sleepKey);
+            (window.EcoTrackAccountStorage || localStorage).removeItem(sleepKey);
             console.warn('[Schedule Sleep Notification Error]:', e.message);
           }
         } else if (!hasLocalSleep && hasDbSleep) {
-          localStorage.setItem(sleepKey, 'true');
+          (window.EcoTrackAccountStorage || localStorage).setItem(sleepKey, 'true');
         }
       }
     }
@@ -1278,10 +1267,11 @@ function invalidateScheduleCache(nodeId = null) {
     try {
       const now = new Date();
       const todayDateStr = now.toISOString().split('T')[0];
-      for (let i = localStorage.length - 1; i >= 0; i--) {
-        const k = localStorage.key(i);
+      const storage = window.EcoTrackAccountStorage;
+      const keys = storage?.keys() || Array.from({ length: localStorage.length }, (_, index) => localStorage.key(index));
+      for (const k of keys) {
         if (k && (k.includes(nodeId) || k.includes('ecoTrack_notif_')) && k.includes(todayDateStr)) {
-          localStorage.removeItem(k);
+          (storage || localStorage).removeItem(k);
         }
       }
     } catch (_) {}
@@ -1451,7 +1441,8 @@ document.addEventListener('DOMContentLoaded', () => {
   
   // Listen for storage changes from other pages/tabs
   window.addEventListener('storage', (e) => {
-    if (e.key === 'ecoTrackNotificationReadState' || e.key === 'triggeredNotifications' || e.key === 'ecoTrackNotificationInboxRevision' || e.key === 'ecoTrack_notifications_enabled') {
+    const names = ['ecoTrackNotificationReadState', 'triggeredNotifications', 'ecoTrackNotificationInboxRevision', 'ecoTrack_notifications_enabled'];
+    if (e.key && names.some(name => e.key === (window.EcoTrackAccountStorage ? window.EcoTrackAccountStorage.key(name) : name))) {
       updateGlobalNotificationBadge();
     }
   });

@@ -118,7 +118,7 @@
   window.supabaseAdmin = null;
 
   if (sbClient && window.electron?.invoke) {
-    const mirror = session => window.electron.invoke('auth-set-session', session ? {
+    const mirror = session => window.electron.invoke('auth-set-session', session && !localStorage.getItem('ecoTrack_require_login') ? {
       access_token: session.access_token, refresh_token: session.refresh_token
     } : null);
     window.ecotrackAuthReady = sbClient.auth.getSession().then(async ({ data }) => {

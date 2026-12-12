@@ -52,8 +52,8 @@ function renderSchedulerLoading() {
     delete element.dataset.ecoLoaded;
     element.setAttribute('aria-busy', 'true');
   }
-  window.EcoTrackSkeletons?.renderRoomListSkeleton('roomsList', { count: 3 });
-  window.EcoTrackSkeletons?.renderTableSkeleton('schedulerTableBody', { rows: 4, cols: schedulerControllerMode() ? 11 : 8 });
+  window.EcoTrackSkeletons?.renderTemplateSkeleton('roomsList', 'schedulerLocationLoading');
+  window.EcoTrackSkeletons?.renderTemplateSkeleton('schedulerTableBody', 'schedulerFieldsLoading');
 }
 function rememberScheduleDraft(event) {
   const match = /^(?:wake|sleep|interval-val|interval-unit)-(.+)$/.exec(event.target.id || '');
@@ -658,7 +658,7 @@ function renderSchedulerLocationCabinet() {
                 <div class="flex items-center justify-between gap-2">
                   <div class="min-w-0 flex-1">
                     <p class="text-xs font-bold text-[#18392B] dark:text-gray-200 truncate">${schedulerEscape(room.name)}</p>
-                    <p class="text-[10px] text-gray-500 dark:text-gray-400 font-medium">${room.nodes.length} AC device node${room.nodes.length === 1 ? '' : 's'}</p>
+                    <p class="text-[10px] text-gray-500 dark:text-gray-400 font-medium">${room.nodes.length} AC controller${room.nodes.length === 1 ? '' : 's'}</p>
                   </div>
                 </div>
               `;
@@ -683,7 +683,7 @@ function renderSchedulerLocationCabinet() {
       Object.values(savedRooms).filter(room => room.ungrouped).forEach(room => {
         const item = document.createElement('button'); item.type = 'button';
         item.className = 'eco-location-room room-item'; item.setAttribute('data-room', room.id);
-        item.innerHTML = `<span>${schedulerEscape(room.name)}</span><small>${room.nodes.length} AC device node${room.nodes.length === 1 ? '' : 's'}</small>`;
+        item.innerHTML = `<span>${schedulerEscape(room.name)}</span><small>${room.nodes.length} AC controller${room.nodes.length === 1 ? '' : 's'}</small>`;
         item.addEventListener('click', () => selectRoom(room.id, room, savedRooms)); roomsList.appendChild(item);
       });
       if (Object.keys(savedRooms).length > 0) {
@@ -845,7 +845,7 @@ function selectRoom(roomId, room, allRooms) {
   schedulerCurrentPage = 1;
 
   // Update table title
-  document.getElementById('tableTitle').innerHTML = `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.5" class="text-cyan-400"><path d="M12 2L2 7v10c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V7l-10-5z"/><path d="M12 12l-8-4.3 8-4.3 8 4.3"/></svg>${schedulerEscape(room.name)} - AC Device Schedules`;
+  document.getElementById('tableTitle').innerHTML = `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.5" class="text-cyan-400"><path d="M12 2L2 7v10c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V7l-10-5z"/><path d="M12 12l-8-4.3 8-4.3 8 4.3"/></svg>${schedulerEscape(room.name)} - Schedules`;
 
   // Load nodes for this room in the table
   loadRoomNodes(room.nodes);
@@ -864,20 +864,19 @@ function resetSchedulerPagination() {
 }
 
 function renderNoRoomsEmptyState() {
-  const mode = window.EcoTrackMode?.mode || 'controller';
-  const deviceName = mode === 'monitoring' ? 'AC devices' : mode === 'both' ? 'AC devices' : 'AC controllers';
-  const manageLabel = mode === 'monitoring' ? 'Manage AC Devices' : mode === 'both' ? 'Manage AC Devices' : 'Manage AC Controllers';
+  const deviceName = 'AC controllers';
+  const manageLabel = 'Manage AC Controllers';
   const schedulerTableBody = document.getElementById('schedulerTableBody');
   const tableTitle = document.getElementById('tableTitle');
   if (tableTitle) {
-    tableTitle.innerHTML = `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.5" class="text-cyan-400"><path d="M12 2L2 7v10c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V7l-10-5z"/><path d="M12 12l-8-4.3 8-4.3 8 4.3"/></svg>AC Device Schedules`;
+    tableTitle.innerHTML = `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.5" class="text-cyan-400"><path d="M12 2L2 7v10c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V7l-10-5z"/><path d="M12 12l-8-4.3 8-4.3 8 4.3"/></svg>AC Controller Schedules`;
   }
   resetSchedulerPagination();
   if (!schedulerTableBody) return;
   const scrollContainer = schedulerTableBody.closest('.overflow-x-auto');
   if (scrollContainer) scrollContainer.scrollLeft = 0;
   schedulerTableBody.innerHTML = `
-    <tr class="text-center bg-white dark:bg-[#0c1328]/40">
+    <tr class="scheduler-empty-row text-center bg-white dark:bg-[#0c1328]/40">
       <td colspan="${schedulerControllerMode() ? 11 : 8}" class="px-4 py-16 text-center">
         <div class="flex flex-col items-center justify-center max-w-sm mx-auto">
           <div class="w-14 h-14 rounded-2xl bg-teal-500/10 dark:bg-teal-500/15 text-teal-600 dark:text-teal-400 border border-teal-500/30 flex items-center justify-center mb-3 shadow-xs">
@@ -886,7 +885,7 @@ function renderNoRoomsEmptyState() {
               <polyline points="12 6 12 12 16 14" />
             </svg>
           </div>
-          <h4 class="font-bold text-sm text-slate-800 dark:text-white mb-1">No AC Device Schedules Found</h4>
+          <h4 class="font-bold text-sm text-slate-800 dark:text-white mb-1">No AC Controller Schedules Found</h4>
           <p class="text-xs text-slate-500 dark:text-gray-400 mb-4 leading-relaxed">
             No ${deviceName} are configured for scheduling. Register and assign a device to start setting automated schedules.
           </p>
@@ -977,11 +976,10 @@ function loadRoomNodes(nodes) {
   }
 
   if (!nodes || nodes.length === 0) {
-    const mode = window.EcoTrackMode?.mode || 'controller';
-    const deviceTitle = mode === 'monitoring' ? 'AC Devices' : mode === 'both' ? 'AC Devices' : 'AC Controllers';
-    const deviceName = mode === 'monitoring' ? 'AC device' : mode === 'both' ? 'AC device' : 'AC controller';
+    const deviceTitle = 'AC Controllers';
+    const deviceName = 'AC controller';
     schedulerTableBody.innerHTML = `
-      <tr class="text-center bg-white dark:bg-[#0c1328]/40">
+      <tr class="scheduler-empty-row text-center bg-white dark:bg-[#0c1328]/40">
         <td colspan="${schedulerControllerMode() ? 11 : 8}" class="px-4 py-16 text-center">
           <div class="flex flex-col items-center justify-center max-w-sm mx-auto">
             <div class="w-14 h-14 rounded-2xl bg-teal-500/10 dark:bg-teal-500/15 text-teal-600 dark:text-teal-400 border border-teal-500/30 flex items-center justify-center mb-3 shadow-xs">
@@ -1066,7 +1064,10 @@ function loadRoomNodes(nodes) {
 }
 
 function createTableRow(node) {
-  const temp = node.temp !== null && node.temp !== undefined && Number.isFinite(Number(node.temp)) ? Number(node.temp) : null;
+  const rawName = (Object.hasOwn(node, 'device_name') ? node.device_name : node.name) || 'Unavailable';
+  const name = window.ecoDeviceDisplayName?.(rawName) || rawName;
+  const monitor = node.monitor_name && (window.ecoDeviceDisplayName?.(node.monitor_name) || node.monitor_name);
+  const distinctMonitor = monitor && monitor.trim().toLowerCase() !== name.trim().toLowerCase();
   const deviceState = schedulerDeviceStatePresentation(node.status);
   const acType = node.ac_type || node.aircon_type || 'Split Type (Inverter)';
   const savedName = typeof node.ac_name === 'string' ? node.ac_name.trim() : '';
@@ -1078,7 +1079,7 @@ function createTableRow(node) {
   return `
     <tr class="sched-table-row bg-white dark:bg-[#0c1328]/40 hover:bg-gray-50 dark:hover:bg-slate-900 transition-colors border-b border-gray-100 dark:border-white/5">
       <!-- AC CONTROL NAME -->
-      <td class="px-6 py-4">
+      <td data-field-label="Air conditioner" class="px-6 py-4">
         <div class="flex items-center gap-3">
           <div class="sched-icon-box">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -1097,19 +1098,19 @@ function createTableRow(node) {
         </div>
       </td>
 
-      <td class="px-6 py-4 sched-device-name"><span class="font-semibold text-sm">${schedulerEscape(window.ecoDeviceDisplayName?.((Object.hasOwn(node, 'device_name') ? node.device_name : node.name) || 'Unavailable') || (Object.hasOwn(node, 'device_name') ? node.device_name : node.name) || 'Unavailable')}</span>${node.monitor_name ? `<small class="block mt-1 text-xs">AC device: ${schedulerEscape(window.ecoDeviceDisplayName?.(node.monitor_name) || node.monitor_name)}</small>` : ''}${!schedulerControllerMode() ? `<small class="sched-device-meta">${schedulerEscape(node.ac_name || 'Aircon name unavailable')} · ${schedulerEscape(acType)}</small><div class="sched-device-meta"><div class="scheduler-device-state" data-device-state="${deviceState.state}" title="device connection status">
-          <span class="scheduler-device-state-dot" aria-hidden="true"></span>
-          <span id="status-${node.id}">${deviceState.label}</span>
-        </div>
-        ${node.connectionDetail ? `<p class="device-scheduler-note">${schedulerEscape(node.connectionDetail)}</p>` : ''}</div>` : ''}</td>
+      <td data-field-label="AC controller" class="sched-device-name">
+        <span class="sched-display-name">${schedulerEscape(name)}</span>
+        ${distinctMonitor ? `<small class="sched-device-meta">Monitoring controller: ${schedulerEscape(monitor)}</small>` : ''}
+        ${!schedulerControllerMode() ? `<small class="sched-device-meta">${escapedControllerName} · ${schedulerEscape(acType)}</small>` : ''}
+      </td>
 
       <!-- AIRCON TYPE -->
-      <td class="px-6 py-4">
+      <td data-field-label="AC type" class="px-6 py-4">
         <span class="font-bold text-[#18392B] dark:text-gray-200 text-sm whitespace-nowrap">${schedulerEscape(acType)}</span>
       </td>
 
       <!-- TEMPERATURE -->
-      <td class="px-6 py-4" data-controller-schedule-field>
+      <td data-field-label="Target setting" class="px-6 py-4" data-controller-schedule-field>
         <div class="flex items-center gap-2">
           <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="#10b981" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M14 14.76V3.5a2.5 2.5 0 0 0-5 0v11.26a4.5 4.5 0 1 0 5 0z"></path>
@@ -1119,7 +1120,7 @@ function createTableRow(node) {
       </td>
 
       <!-- CONTROL MODE -->
-      <td class="px-6 py-4" data-controller-schedule-field>
+      <td data-field-label="Control mode" class="px-6 py-4" data-controller-schedule-field>
         <div class="flex items-center gap-2">
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="#22d3ee" stroke-width="2">
             <circle cx="12" cy="12" r="5"></circle>
@@ -1132,19 +1133,19 @@ function createTableRow(node) {
         </div>
       </td>
 
-      <td class="px-6 py-4" data-controller-schedule-field><span data-scheduler-power-mode="${encodeURIComponent(node.id)}" class="font-bold text-sm">${getSchedulerPowerMode(node)}</span></td>
+      <td data-field-label="Power setting" class="px-6 py-4" data-controller-schedule-field><span data-scheduler-power-mode="${encodeURIComponent(node.id)}" class="font-bold text-sm">${getSchedulerPowerMode(node)}</span></td>
 
       <!-- CURRENT STATE -->
-      <td class="px-6 py-4">
-        ${schedulerControllerMode() ? `<div class="scheduler-device-state" data-device-state="${deviceState.state}" title="device connection status">
+      <td data-field-label="Device state" class="px-6 py-4">
+        <div class="scheduler-device-state" data-device-state="${deviceState.state}" title="device connection status">
           <span class="scheduler-device-state-dot" aria-hidden="true"></span>
           <span id="status-${node.id}">${deviceState.label}</span>
         </div>
-        ${node.connectionDetail ? `<p class="device-scheduler-note">${schedulerEscape(node.connectionDetail)}</p>` : ''}` : ''}
+        ${node.connectionDetail ? `<p class="device-scheduler-note">${schedulerEscape(node.connectionDetail)}</p>` : ''}
       </td>
 
       <!-- WAKE TIME -->
-      <td class="sched-time-cell px-6 py-4">
+      <td data-field-label="Wake time" class="sched-time-cell px-6 py-4">
         <button type="button" class="sched-time-trigger" data-time-target="wake-${node.id}" data-time-label="Wake Time" aria-label="Edit wake time">
           <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="sched-time-trigger-icon">
             <circle cx="12" cy="12" r="4"></circle>
@@ -1166,7 +1167,7 @@ function createTableRow(node) {
       </td>
 
       <!-- SLEEP TIME -->
-      <td class="sched-time-cell px-6 py-4">
+      <td data-field-label="Sleep time" class="sched-time-cell px-6 py-4">
         <button type="button" class="sched-time-trigger sleep" data-time-target="sleep-${node.id}" data-time-label="Sleep Time" aria-label="Edit sleep time">
           <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="sched-time-trigger-icon">
             <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
@@ -1180,32 +1181,22 @@ function createTableRow(node) {
       </td>
 
       <!-- SEND INTERVAL -->
-      <td class="px-6 py-4">
-        <div class="sched-interval-box flex items-center gap-1 border-[1px] border-[#10b981] dark:border-[#10b981]/40 rounded-[14px] bg-white dark:bg-slate-900 shadow-sm hover:shadow-md transition-shadow">
-          <div class="text-[#334155] dark:text-gray-300 shrink-0">
-            <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline>
-            </svg>
-          </div>
-          <div class="flex flex-col justify-center">
-            <span class="text-[10px] font-bold text-gray-400 tracking-widest uppercase">EVERY</span>
-            <div class="flex items-center gap-2">
-              <input type="number" id="interval-val-${node.id}" value="${node.intervalVal ?? ''}" min="${schedulerControllerMode() ? '1' : '0.0166666667'}" step="${schedulerControllerMode() ? '1' : 'any'}" placeholder="Not set" aria-label="Send interval value" class="w-8 text-lg font-bold text-[#18392B] dark:text-gray-100 bg-transparent border-b-2 border-gray-200 dark:border-white/10 focus:border-[#10b981] focus:outline-none p-0 text-center transition-colors" data-node-id="${node.id}">
-              <select id="interval-unit-${node.id}" aria-label="Send interval unit" data-select-size="compact" class="appearance-none border-[1.5px] border-[#10b981] dark:border-[#10b981]/40 rounded-lg px-2 py-0.5 text-sm font-bold text-[#18392B] dark:text-cyan-400 bg-white dark:bg-slate-900 cursor-pointer outline-none focus:ring-2 focus:ring-[#10b981]/20 transition-shadow" style="padding-right: 1.5rem; background-image: url('data:image/svg+xml;charset=US-ASCII,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2224%22%20height%3D%2224%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22%2318392B%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpolyline%20points%3D%226%209%2012%2015%2018%209%22%3E%3C%2Fpolyline%3E%3C%2Fsvg%3E'); background-repeat: no-repeat; background-position: right 0.25rem center; background-size: 1em;" data-node-id="${node.id}">
-                <option value="Seconds" ${node.intervalUnit === 'Seconds' ? 'selected' : ''}>Seconds</option>
-                <option value="Minutes" ${!node.intervalUnit || node.intervalUnit === 'Minutes' ? 'selected' : ''}>Minutes</option>
-                <option value="Hours" ${node.intervalUnit === 'Hours' ? 'selected' : ''}>Hours</option>
-              </select>
-            </div>
-          </div>
+      <td data-field-label="Send interval" class="px-6 py-4">
+        <div class="sched-interval-box">
+          <input type="number" id="interval-val-${node.id}" value="${node.intervalVal ?? ''}" min="${schedulerControllerMode() ? '1' : '0.0166666667'}" step="${schedulerControllerMode() ? '1' : 'any'}" placeholder="Not set" aria-label="Send interval value" class="w-8 text-lg font-bold text-[#18392B] dark:text-gray-100 bg-transparent border-b-2 border-gray-200 dark:border-white/10 focus:border-[#10b981] focus:outline-none p-0 text-center transition-colors" data-node-id="${node.id}">
+          <select id="interval-unit-${node.id}" aria-label="Send interval unit" data-select-size="compact" class="appearance-none border-[1.5px] border-[#10b981] dark:border-[#10b981]/40 rounded-lg px-2 py-0.5 text-sm font-bold text-[#18392B] dark:text-cyan-400 bg-white dark:bg-slate-900 cursor-pointer outline-none focus:ring-2 focus:ring-[#10b981]/20 transition-shadow" style="padding-right: 1.5rem; background-image: url('data:image/svg+xml;charset=US-ASCII,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2224%22%20height%3D%2224%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22%2318392B%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpolyline%20points%3D%226%209%2012%2015%2018%209%22%3E%3C%2Fpolyline%3E%3C%2Fsvg%3E'); background-repeat: no-repeat; background-position: right 0.25rem center; background-size: 1em;" data-node-id="${node.id}">
+            <option value="Seconds" ${node.intervalUnit === 'Seconds' ? 'selected' : ''}>Seconds</option>
+            <option value="Minutes" ${!node.intervalUnit || node.intervalUnit === 'Minutes' ? 'selected' : ''}>Minutes</option>
+            <option value="Hours" ${node.intervalUnit === 'Hours' ? 'selected' : ''}>Hours</option>
+          </select>
         </div>
       </td>
 
       <!-- ACTIONS (APPLY BUTTON & AIRCON CONTROL LINK) -->
-      <td class="px-6 py-4">
+      <td class="sched-actions">
         <div class="flex items-center gap-2">
           <button id="apply-${node.id}" data-node-id="${node.id}" class="apply-schedule-btn bg-[#18392B] dark:bg-[#10b981] hover:bg-[#10b981] dark:hover:bg-[#059669] hover:text-[#18392B] dark:hover:text-white text-white px-3.5 py-2 rounded-lg font-bold text-xs transition-colors shadow-md border border-[#10b981] dark:border-[#10b981]/40 cursor-pointer">
-            ${scheduleDeliveries.get(node.id)?.label || 'Apply'}
+            ${scheduleDeliveries.get(node.id)?.label || 'Save reporting hours'}
           </button>
           <a data-controller-schedule-field href="${node.ac_tag ? 'control.html?id=' + encodeURIComponent(node.ac_tag) : 'nodes.html'}" title="Open in Aircon Control Panel" class="p-2 rounded-lg bg-teal-500/10 hover:bg-teal-500/20 text-teal-600 dark:text-teal-400 border border-teal-500/30 transition-colors flex items-center justify-center cursor-pointer">
             <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2">
@@ -1262,7 +1253,7 @@ async function applyNodeSchedule(nodeId, buttonElement, { controllerOnly = false
     const node = nodes.find(item => [item.node_id,item.db_id,item.pb_id].includes(nodeId));
     if (node) {
       Object.assign(node, { wake_time: wakeTime, sleep_time: sleepTime, interval_val: intervalVal, interval_unit: intervalUnit });
-      localStorage.setItem('ecoTrack_nodes', JSON.stringify(nodes));
+      (window.EcoTrackAccountStorage || localStorage).setItem('ecoTrack_nodes', JSON.stringify(nodes));
     }
     window.EcoDataBus?.invalidate('nodes'); window.EcoDataBus?.invalidate('scheduler:data');
     window.EcoToast?.success('Schedule saved in Supabase. Device application is queued; a sleeping device receives it after waking.');
@@ -1293,36 +1284,7 @@ async function applyNodeSchedule(nodeId, buttonElement, { controllerOnly = false
     return command;
   } catch (error) {
     window.EcoToast?.error(error.message);
-    if (buttonElement) buttonElement.textContent = 'Apply';
+    if (buttonElement) buttonElement.textContent = 'Save reporting hours';
     return null;
   } finally { if (buttonElement) buttonElement.disabled = false; }
 }
-
-// Custom Warning Modal
-function showWarningModal(message) {
-  const modalHTML = `
-    <div id="collision-modal" class="fixed inset-0 bg-slate-900/80 backdrop-blur-sm z-50 flex items-center justify-center animate-in fade-in duration-200">
-      <div class="bg-slate-800 border border-amber-500/50 rounded-xl shadow-2xl p-6 max-w-md w-full mx-4 transform transition-all">
-        <div class="flex items-center gap-3 mb-4 text-amber-400">
-          <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2">
-            <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/>
-            <line x1="12" y1="9" x2="12" y2="13"/>
-            <line x1="12" y1="17" x2="12.01" y2="17"/>
-          </svg>
-          <h3 class="text-xl font-bold">Collision Warning</h3>
-        </div>
-        <p class="text-slate-300 mb-6 leading-relaxed">${message}</p>
-        <div class="flex justify-end">
-          <button onclick="document.getElementById('collision-modal').remove()" class="px-5 py-2 bg-slate-700 hover:bg-slate-600 text-white font-semibold rounded transition-colors border border-slate-600">
-            Got it
-          </button>
-        </div>
-      </div>
-    </div>
-  `;
-  document.body.insertAdjacentHTML('beforeend', modalHTML);
-}
-
-
-
-

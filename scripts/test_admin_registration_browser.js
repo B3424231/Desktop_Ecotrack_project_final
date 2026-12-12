@@ -19,25 +19,36 @@ const mockClientScript = `(() => {
   window.fixture = { clients: [], provisionCalls: 0, currentSignIns: 0, currentSignOuts: 0, temporarySignOuts: 0, publicSignUps: 0, edgeCalls: 0, approvalRpcs: [], ipcCalls: [], gate: false, conflict: false };
   window.supabase = { createClient(_url, _key, options) {
     const temporary = options?.auth?.persistSession === false;
-    const record = { temporary, active: !temporary && window.fixtureExistingAdmin };
+    const record = { temporary, active: !temporary && (window.fixtureExistingAdmin || (window.fixtureWorkspace && sessionStorage.getItem('fixture-session') === 'active')) };
     window.fixture.clients.push(record);
     const identity = '11111111-1111-4111-8111-111111111111';
-    const session = () => record.active ? { access_token: 'fixture-only-access', refresh_token: 'fixture-only-refresh', user: { id: identity, email:'existing@example.invalid' } } : null;
+    const email = window.fixtureWorkspace ? 'isolated@example.invalid' : 'existing@example.invalid';
+    const session = () => record.active ? { access_token: 'fixture-only-access', refresh_token: 'fixture-only-refresh', user: { id: identity, email } } : null;
     record.session = session;
     return {
       auth: {
         getSession: async () => ({ data: { session: session() } }),
-        getUser: async () => ({ data: { user: record.active ? { id: identity, email:'existing@example.invalid' } : null } }),
+        getUser: async () => ({ data: { user: session()?.user || null } }),
         onAuthStateChange() {},
         signInWithPassword: async () => {
           if (!temporary) window.fixture.currentSignIns++;
+          if (window.fixtureWorkspace) {
+            record.active = true; sessionStorage.setItem('fixture-session', 'active');
+            return { data: { session: session(), user: session().user } };
+          }
           throw new Error('Adding an administrator must not sign in with inline approval credentials');
         },
         signOut: async () => { if (temporary) window.fixture.temporarySignOuts++; else window.fixture.currentSignOuts++; record.active = false; },
         signUp: () => { window.fixture.publicSignUps++; throw new Error('Use the provisioning endpoint without creating a client session'); }
       },
-      rpc: async name => { window.fixture.approvalRpcs.push(name); throw new Error('Adding an administrator must not require approval RPCs'); },
-      functions: { invoke: async () => { window.fixture.edgeCalls++; throw new Error('Desktop registration must use its guarded IPC route'); } }
+      rpc: async name => {
+        if (window.fixtureWorkspace && record.active && name === 'ecotrack_workspace_profile')
+          return { data: { id: 'admin_isolated', authUserId: identity, email, name: 'Isolated Administrator',
+            userType: 'admin', workspaceId: 'workspace-isolated', workspaceName: 'New Campus', isolatedWorkspace: true } };
+        if (window.fixtureWorkspace && record.active && name === 'ecotrack_create_workspace_invite') return { data: 'a'.repeat(64) };
+        window.fixture.approvalRpcs.push(name); throw new Error('Unexpected administrator RPC');
+      },
+      functions: { invoke: async (name, { body }) => { if (name !== 'provision-admin' || !['verify','resend'].includes(body.action)) { window.fixture.edgeCalls++; throw new Error('Desktop registration must use its guarded IPC route'); } return {data: body.action === 'resend' ? {accepted:true} : {verified:body.code === '123456'}, error:null}; } }
     };
   }};
   window.electron = { env:{}, on(){}, invoke:async (channel,input) => {
@@ -47,7 +58,7 @@ const mockClientScript = `(() => {
     window.fixture.provisionCalls++;
     if(window.fixture.gate) await new Promise(resolve => window.fixtureRelease = resolve);
     if(window.fixture.conflict) return {success:false,error:'Duplicate email <img src=x onerror="window.fixtureInjected=true">'};
-    return {success:true,adminId:'admin_second_fixture',authUserId:'22222222-2222-4222-8222-222222222222'};
+    return {success:true,adminId:'admin_second_fixture',authUserId:'22222222-2222-4222-8222-222222222222',verificationRequired:true,emailSent:true};
   }};
 })();`;
 
@@ -111,6 +122,15 @@ async function state(page) {
     await page.screenshot({ path:path.join(out,`registration-${width}-${existing ? 'signed-in' : 'signed-out'}.png`), fullPage:true });
     await page.locator('#reg-username').fill('Second Administrator');
     await page.locator('#reg-email').fill('second@example.invalid');
+    const workspaceInput = existing ? {inviteCode:'a'.repeat(64)} : {workspaceName:'Second Campus'};
+    if (existing) {
+      await page.locator('#reg-workspace-mode').selectOption('join');
+      check(await page.locator('#reg-workspace-name').isHidden() && await page.locator('#reg-invite-code').isVisible(), `${width}px invitation mode shows only the invitation code`);
+      await page.locator('#reg-invite-code').fill(workspaceInput.inviteCode);
+    } else {
+      check(await page.locator('#reg-invite-code').isHidden(), `${width}px new workspace mode shows only the name`);
+      await page.locator('#reg-workspace-name').fill(workspaceInput.workspaceName);
+    }
     await page.locator('#reg-password').fill('fixture-password');
     await page.locator('#reg-password-confirm').fill('fixture-password');
     for (const invalid of [
@@ -138,10 +158,15 @@ async function state(page) {
     check(await page.locator('#register-form .submit-btn').isDisabled() && await page.locator('#register-form .submit-btn .animate-spin').count() === 1, `${width}px ${existing ? 'signed-in' : 'signed-out'} creation shows a spinner and disables duplicate submits`);
     check(await page.evaluate(() => window.fixture.provisionCalls) === 2, `${width}px repeated submissions issue exactly one pending creation request after conflict`);
     const requests = await page.evaluate(() => fixture.ipcCalls.filter(call => call.channel === 'auth-register-admin').map(call => call.input));
-    assert.deepEqual(requests,[1,2].map(() => ({username:'Second Administrator',email:'second@example.invalid',password:'fixture-password'})),'Desktop registration uses the trusted provisioning IPC route without approval credentials');
+    assert.deepEqual(requests,[1,2].map(() => ({username:'Second Administrator',email:'second@example.invalid',password:'fixture-password',...workspaceInput})),'Desktop registration uses the trusted provisioning IPC route with the chosen workspace option');
     checks.push(`${width}px ${existing ? 'signed-in' : 'signed-out'} creation uses the provisioning route without approval credentials or waiting for authentication`);
     await page.evaluate(() => window.fixtureRelease());
-    await page.getByText('Administrator account created. The new administrator can now sign in with their email and password.', { exact: true }).waitFor();
+    await page.locator('#registration-verification[open]').waitFor();
+    await page.getByRole('button',{name:'Send a new code'}).click();
+    await page.getByText('If verification is pending for this address, look for a new code in your inbox.').waitFor();
+    await page.locator('#registration-verification-code').fill('123456');
+    await page.getByRole('button',{name:'Verify email',exact:true}).click();
+    await page.getByText('Email verified. You can sign in with your password.', { exact: true }).waitFor();
     check(await page.locator('#login-form').isVisible() && await page.locator('#register-form').isHidden(), `${width}px ${existing ? 'signed-in' : 'signed-out'} confirmed creation returns to sign-in`);
     check(await page.locator('#email').inputValue() === 'second@example.invalid' && await page.locator('#password').inputValue() === '', `${width}px confirmed creation prefills the new email and keeps the login password empty`);
     check((await page.locator('#register-form input').evaluateAll(inputs => inputs.map(input => input.value))).every(value => value === ''), `${width}px confirmed creation resets all registration fields`);
@@ -157,6 +182,36 @@ async function state(page) {
     results.push({ width,height,existing_admin_session:existing,status:'PASS',state:after });
     await context.close();
   }
+  const isolation = await browser.newContext();
+  await isolation.addInitScript(() => {
+    window.fixtureWorkspace = true;
+    localStorage.setItem('ecoTrack_supabase_url', 'https://isolated-fixture.invalid');
+    localStorage.setItem('ecoTrack_supabase_anon_key', 'sb_publishable_isolated_fixture');
+  });
+  await isolation.route('**/*', route => {
+    const url = route.request().url();
+    if (url === site + '/js/supabase.umd.js') return route.fulfill({body:mockClientScript,contentType:'text/javascript'});
+    if (url.startsWith(site + '/')) return route.continue();
+    return route.abort();
+  });
+  const workspace = await isolation.newPage();
+  workspace.on('pageerror', error => errors.push(error.message));
+  await workspace.goto(site + '/login.html');
+  await workspace.locator('#email').fill('isolated@example.invalid');
+  await workspace.locator('#password').fill('fixture-password');
+  await workspace.locator('#login-form .submit-btn').click();
+  await workspace.waitForURL('**/workspace.html');
+  await workspace.getByRole('heading', { name:'New Campus', exact:true }).waitFor();
+  check(await workspace.getByText('isolated@example.invalid', {exact:true}).isVisible(), 'Verified isolated admin sees their own workspace and email');
+  await workspace.locator('#workspace-invite-email').fill('invite@example.invalid');
+  await workspace.getByRole('button', {name:'Create invitation'}).click();
+  await workspace.getByText(/It expires in 48 hours/).waitFor();
+  check(await workspace.getByLabel('Invitation code').inputValue() === 'a'.repeat(64), 'Private workspace allows the verified admin to issue an invitation');
+  await workspace.getByRole('button', {name:'Sign out'}).click();
+  await workspace.waitForURL('**/login.html');
+  check(await workspace.evaluate(() => !localStorage.getItem('ecoTrack_profile_user') && !localStorage.getItem('ecoTrack_auth_token')),
+    'Signing out of a private workspace clears its active desktop profile and token');
+  await isolation.close();
   assert.deepEqual(errors, [], 'Actual login/registration runtime errors');
   assert.deepEqual(unexpectedWrites, [], 'Browser fixtures must never issue real account network writes');
   fs.writeFileSync(path.join(out, 'results.json'), JSON.stringify({ status:'PASS',isolated_transports:true,real_accounts_created:0,checks:results,assertions:checks,runtime_errors:errors,unexpected_writes:unexpectedWrites },null,2));

@@ -2,7 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const api = require('../public/js/schedule-notifications.js');
 const record = {id:'n1',type:'ac_command_schedule',event_key:'ac-schedule:r1',room_id:'room1',schedule_event:{id:'r1',schedule_id:'s1',node_id:'n1',room_id:'room1',status:'sent',scheduled_at:'2026-11-02T00:00:00Z',transmitted_at:'2026-11-02T00:01:00Z',device_name:'<img src=x>',intent:{state:{power:'on',mode:'cool',temp:24,fan:'auto',special:{swing:'on'}}}}};
-test('retains one occurrence and escapes snapshot details',()=>{const m=api.toMessage(record,{}); assert.equal(m.id,'n1'); assert.match(api.renderDetails(m.schedule_event),/&lt;img/); assert.match(api.renderDetails(m.schedule_event),/AC operation is not confirmed/); assert.match(api.scheduleUrl(record),/view=commands/);});
+test('retains one occurrence and escapes snapshot details',()=>{const m=api.toMessage(record,{}); assert.equal(m.id,'n1'); assert.match(api.renderDetails(m.schedule_event),/&lt;img/); assert.match(api.renderDetails(m.schedule_event),/IR command transmitted at/); assert.doesNotMatch(api.renderDetails(m.schedule_event),/AC operation is not confirmed/i); assert.match(api.scheduleUrl(record),/view=commands/);});
 test('rejects mismatched occurrence links and does not invent transmission',()=>{assert.equal(api.scheduleUrl({...record,event_key:'ac-schedule:other'}),null); const html=api.renderDetails({...record.schedule_event,status:'failed'}); assert.doesNotMatch(html,/Transmitted at/); assert.equal(api.scheduleUrl({...record,schedule_event:{...record.schedule_event,node_id:''}}),null);});
 const vm = require('node:vm'), fs = require('node:fs'), path = require('node:path');
 test('problem transition resets read once without rule side effects', () => {
@@ -16,7 +16,7 @@ test('problem transition resets read once without rule side effects', () => {
 test('flat special flags are labeled, off hides irrelevant fields, and absent receipts remain unconfirmed',()=>{
  const html=api.renderDetails({...record.schedule_event,intent:{state:{power:'on',mode:'cool',temp:24,fan:'auto',swing_vertical:'on',eco:'off'}}},record);
  assert.match(html,/Vertical swing on/); assert.match(html,/Eco off/); assert.match(html,/Action<\/dt><dd[^>]*>Unavailable/);
- const off=api.renderDetails({...record.schedule_event,intent:{state:{power:'off',mode:'cool',temp:24,fan:'auto'}}},record); assert.doesNotMatch(off,/Temperature|Fan speed/);
+ const off=api.renderDetails({...record.schedule_event,intent:{state:{power:'off',mode:'cool',temp:24,fan:'auto'}}},record); assert.doesNotMatch(off,/Temperature|Fan speed|AC operation is not confirmed/i);
  const noReceipt=api.toMessage({...record,schedule_event:{...record.schedule_event,transmitted_at:null}},{}); assert.equal(noReceipt.status,'Unconfirmed'); assert.doesNotMatch(api.renderDetails(noReceipt.schedule_event,record),/IR command transmitted/);
 });
 test('stored action enums use the intended labels',()=>{

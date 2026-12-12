@@ -24,6 +24,9 @@ function captures() {
     assert.equal(frame.ambiguous,true);assert.equal(frame.sequence,51);assert.equal(frame.state.temp,24);
   }
   assert.equal(adapter.decodeRemoteCapture({protocol:'TCL112AC',raw_count:0}).success,false);
+  const undecoded = adapter.decodeRemoteCapture({protocol:'UNKNOWN',raw_type:'UNKNOWN',raw_count:227,raw_data:'3100,1600,500'});
+  assert.equal(undecoded.success,false, 'A raw UNKNOWN capture cannot be saved as a detected protocol');
+  assert.match(undecoded.message,/could not be decoded/i);
 }
 
 async function editNames() {

@@ -16,6 +16,49 @@ class ControlHistoryTests(unittest.TestCase):
     def at(self,seconds):return (self.start+timedelta(seconds=seconds)).isoformat()
     def estimate(self,rows=None,start=0,end=120,clocks=(None,None)):
         return self.estimator.estimate(self.rows if rows is None else rows,self.at(start),self.at(end),clocks)
+    def test_reassigned_controller_keeps_each_historical_ac_allocation(self):
+        first=copy.deepcopy(self.rows)
+        second=[{**copy.deepcopy(row),'id':'second-'+row['id'],'aircon_id':'second-ac','aircon_name':'Second AC',
+                 'observed_at':self.at(120+i*5)} for i,row in enumerate(self.rows)]
+        second[0]['control_snapshot']['configured_state']['temp']=26
+        result=self.estimate(first+second,end=240)
+        by_ac={row['aircon_id']:row for row in result['devices']}
+        self.assertEqual(set(by_ac),{'ac','second-ac'})
+        self.assertEqual({row['node_id'] for row in result['devices']},{'sensor'})
+        self.assertAlmostEqual(by_ac['ac']['energy_kwh'],self.estimate(first,end=240)['energy_kwh'])
+        self.assertAlmostEqual(by_ac['second-ac']['energy_kwh'],self.estimate(second,end=240)['energy_kwh'])
+        self.assertAlmostEqual(sum(row['energy_kwh'] for row in result['devices']),result['energy_kwh'])
+        self.assertEqual([row['estimated_seconds'] for row in result['devices']],[60,60])
+        self.assertIsNone(result['measured_energy_kwh'])
+    def test_recorded_interval_pages_follow_real_timestamps(self):
+        # Two reporting cadences separated by a gap, with enough pairs for two pages.
+        rows = [{**self.rows[0], 'observed_at':self.at(5*i)} for i in range(76)]
+        rows.extend({**self.rows[0], 'interval_seconds':10, 'observed_at':self.at(600+10*i)} for i in range(8))
+        def page(number):
+            return self.estimator.estimate(rows,self.at(2),self.at(667),interval_page=number)
+        first, second = page(1), page(2)
+        intervals = first['log_intervals']['items'] + second['log_intervals']['items']
+        self.assertEqual(len(intervals),82)
+        self.assertEqual(second['log_intervals']['total'],len(intervals))
+        self.assertEqual(sum(row['gap_before'] for row in intervals),1)
+        self.assertEqual(intervals[0]['observed_at'],self.at(2))
+        self.assertEqual(intervals[-1]['estimated_seconds'],7)
+        self.assertAlmostEqual(sum(row['energy_kwh'] for row in intervals),first['energy_kwh'])
+        self.assertEqual(page(100)['log_intervals'],second['log_intervals'])
+        self.assertEqual(first['chart_intervals'],second['chart_intervals'])
+        self.assertEqual(first['chart_intervals']['items'],intervals)
+
+    def test_long_chart_preserves_assignments_totals_and_gaps(self):
+        rows = [{**self.rows[0], 'observed_at':self.at(5*i + (1800 if i >= 800 else 0))} for i in range(1300)]
+        second = [{**row, 'aircon_id':'second-ac','node_id':'second-node'} for row in rows[:200]]
+        result = self.estimator.estimate(rows + second,self.at(0),self.at(8400),interval_page=2)
+        self.assertTrue(result['chart_intervals']['grouped'])
+        for device in result['devices']:
+            curve = [point for point in result['chart_intervals']['items'] if point['node_id']==device['node_id']]
+            self.assertLess(len(curve),300)
+            self.assertAlmostEqual(sum(point['energy_kwh'] for point in curve),device['energy_kwh'])
+            self.assertEqual(sum(point['gap_before'] for point in curve),int(device['node_id']=='sensor'))
+
     def test_target_is_distinct_and_event_ordered(self):
         snapshot={**self.snapshot,'reported_state':{'temp':23},'reported_at':self.at(-20),'observed_remote_state':{'temp':25,'fan':'low'},'observed_remote_at':self.at(-5),'observed_remote_field_at':{'temp':self.at(-30),'fan':self.at(-5)}}
         self.assertEqual(target_temperature(snapshot,self.at(0)),24)
@@ -83,6 +126,14 @@ class TargetApiTests(unittest.TestCase):
         self.assertTrue(energy['available']);self.assertEqual(energy['history_seconds'],60)
         self.assertGreater(energy['energy_kwh'],0)
         self.assertEqual(energy['model'],'extra_trees')
+        query={'from':'2026-10-18T00:00:02Z','to':'2026-10-18T00:00:58Z','interval_page':1}
+        clipped=self.api.get('/api/monitoring/energy',query_string=query).json
+        points=clipped['log_intervals']['items']
+        self.assertEqual(len(points),12)
+        self.assertEqual(points[0]['estimated_seconds'],3)
+        self.assertEqual(points[-1]['estimated_seconds'],3)
+        self.assertAlmostEqual(sum(point['estimated_seconds'] for point in points),56)
+        self.assertGreaterEqual(self.api.get('/api/monitoring/energy',query_string={**query,'interval_page':'-1'}).status_code,400)
         self.assertIsNone(energy['measured_energy_kwh'])
         self.assertIsNone(energy['physically_confirmed_ac_on'])
         self.assertEqual(stats['confirmed_unit_hours'],0)

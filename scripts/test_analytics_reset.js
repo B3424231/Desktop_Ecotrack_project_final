@@ -14,7 +14,7 @@ test('current observation queries preserve explicit empty dates, Singapore bound
 test('an authoritative empty current response replaces old history and forecasts without falling back',async()=>{
  const h=harness();await h.context.refresh();assert.equal(h.context.history.length,1);
  h.fixture.rows={items:[],total:0};h.fixture.analytics={sample_count:0};h.fixture.energy={available:false,energy_kwh:null};
- await h.context.refresh();assert.equal(h.context.history.length,0);assert.equal(h.context.total,0);assert.equal(h.context.stats.sample_count,0);assert.equal(h.context.energy.available,false);assert.equal(h.context.available,true);assert.equal(h.context.observationDate,'2026-10-19');assert(h.requests.every(r=>r.url.startsWith('/')));
+ await h.context.refresh();assert.equal(h.context.history.length,0);assert.equal(h.context.total,0);assert.equal(h.context.stats,null);assert(!h.requests.some(request=>request.url.startsWith('/analytics?')));assert.equal(h.context.energy.available,false);assert.equal(h.context.available,true);assert.equal(h.context.observationDate,'2026-10-19');assert(h.requests.every(r=>r.url.startsWith('/')));
 });
 test('failed refresh preserves confirmed cache while a failed new selection clears derived values and recovery retains devices',async()=>{
  const h=harness();await h.context.refresh();const devices=h.context.nodes;h.fixture.fail='Fixture backend unavailable';await h.context.refresh();
@@ -32,6 +32,16 @@ test('polling coalesces while an existing refresh is pending and loading stays a
 });
 test('cloud metadata failure preserves local recorded results and reports the failure explicitly',async()=>{
  const h=harness();h.fixture.sync={success:false,error:'Fixture metadata timeout',registry_preserved:true};await h.context.refresh();
- assert.equal(h.context.available,true);assert.equal(h.context.history[0].id,'old-record');assert.match(h.errors.at(-1),/registry sync unavailable.*metadata timeout.*Local sensor readings/i);
+ assert.equal(h.context.available,true);assert.equal(h.context.history[0].id,'old-record');assert.match(h.errors.at(-1),/registry sync unavailable.*metadata timeout.*local AC controller readings/i);
  assert(h.$('sensorConnection').textContent.toLowerCase().includes('registry sync unavailable'));
+});
+test('event polling refreshes TX and RX independently of unchanged sensor revisions',async()=>{
+ const h=harness();
+ await h.context.refresh();
+ h.fixture.rows={items:[{id:'new-rx',event_type:'IR_RX'},{id:'old-tx',event_type:'IR_TX'}],total:2};
+ const before=h.requests.length;
+ await h.context.refresh({poll:true});
+ assert.deepEqual(h.requests.slice(before).map(request=>request.url.split('?')[0]),['/changes','/device-events']);
+ assert.deepEqual(Array.from(h.context.history,row=>row.id),['new-rx','old-tx']);
+ assert.equal(h.context.stats,null);
 });

@@ -25,17 +25,19 @@ let passed=0;
     passed++;
   }
   const elements=new Map(),charts=new Map();
-  const get=id=>{if(!elements.has(id))elements.set(id,{style:{},hidden:false,textContent:'',value:'',selectedOptions:[],classList:{add(){}},setAttribute(){},querySelector:()=>({textContent:''})});return elements.get(id);};
-  const context=vm.createContext({console,available:true,stats:{sample_count:0,confirmed_state_count:0},energy:{available:false,code:'SENSOR_REFERENCE_NO_COVERAGE'},loaded:true,period:'daily',selected:()=>[],num:(value,digits=1)=>Number.isFinite(value)?value.toFixed(digits):'Unavailable',$:get,charts,
+  const get=id=>{if(!elements.has(id))elements.set(id,{dataset:{},style:{},hidden:false,textContent:'',value:'',selectedOptions:[],classList:{add(){}},setAttribute(){},querySelector:()=>({textContent:''})});return elements.get(id);};
+  const context=vm.createContext({console,available:true,page:'logs',registryDevices:[],nodes:[],filterDevices:()=>[],energyFresh:false,energySelection:'',previousEnergy:null,
+    query:()=>new URLSearchParams({from:'2026-10-18T00:00:00Z',to:'2026-10-19T00:00:00Z'}),
+    esc:value=>String(value),window:{EcoTrackEnergyComparison:require('../public/js/energy-comparison')},stats:{sample_count:0,confirmed_state_count:0},energy:{available:false,code:'SENSOR_REFERENCE_NO_COVERAGE'},loaded:true,period:'daily',selected:()=>[],num:(value,digits=1)=>Number.isFinite(value)?value.toFixed(digits):'Unavailable',$:get,charts,
     localStorage:{getItem:()=> '13.24'},document:{documentElement:{classList:{contains:()=>false}}},
     Chart:class{constructor(canvas,config){this.data=config.data;this.options=config.options;}update(){}}
   });
   const source=read('public/js/sensor-workspace.js'),begin=source.indexOf('  function tariff()'),end=source.indexOf('  function openReferenceDialog(',begin);assert(begin>=0&&end>begin);
   vm.runInContext(source.slice(begin,end),context);context.renderEnergy();
   assert.equal(get('kpiEnergyVal').textContent,'—');assert.equal(get('kpiCostVal').textContent,'—');
-  for(const chart of charts.values())assert.equal(chart.data.datasets.length,0,'Missing estimates do not produce fabricated zero chart points');
+  for(const chart of charts.values())assert.equal(chart.data.datasets[0].data.length,0,'Missing estimates do not produce fabricated zero chart points');
   context.energy={available:true,energy_kwh:0,estimated_unit_hours:0,average_power_kw:0,points:[{observed_at:'2026-10-18T00:00:00Z',energy_kwh:0}]};context.renderEnergy();
   assert.equal(get('kpiEnergyVal').textContent,'0.000');assert.equal(get('kpiCostVal').textContent,'₱0.00');
-  assert.equal(charts.get('energyTrendChart').data.datasets[0].data[0],0);assert.equal(charts.get('estimatedCostChart').data.datasets[0].data[0],0);passed++;
+  assert.equal(charts.get('energyTrendChart').data.datasets[0].data[0],0);get('historyChartUnit').value='php';context.renderEnergy();assert.equal(charts.get('energyTrendChart').data.datasets[0].data[0],0);passed++;
   console.log('PASS '+passed+' current sensor-history assumption and missing/zero energy display checks');
 })().catch(error=>{console.error(error);process.exitCode=1;});

@@ -2,13 +2,20 @@ const fs = require('fs');
 
 const profileJs = fs.readFileSync('public/js/profile.js', 'utf8');
 const globalNotifJs = fs.readFileSync('public/js/global-notifications.js', 'utf8');
-const notifJs = fs.readFileSync('public/js/notifications.js', 'utf8');
 
 const assert=require('node:assert/strict'),vm=require('node:vm');
 const classes=new Set();let enabled='false';const badge={classList:{toggle:(key,on)=>on?classes.add(key):classes.delete(key)},style:{},parentElement:{setAttribute(){}}};
 const context=vm.createContext({document:{getElementById:()=>badge},localStorage:{getItem:()=>enabled}});
 vm.runInContext(globalNotifJs.slice(globalNotifJs.indexOf('function renderSidebarNotificationBadge('),globalNotifJs.indexOf('// Update badge on all pages')),context);
 for(const [setting,count,expected] of [['false',4,'0'],['true',4,'4'],['true',120,'99+'],['true',0,'0']]){enabled=setting;context.renderSidebarNotificationBadge(count);assert.equal(badge.textContent,expected);assert.equal(badge.style.display,expected==='0'?'none':'inline-flex');}
+const alertStart = globalNotifJs.indexOf('function triggerGlobalNotification(');
+const alertEnd = globalNotifJs.indexOf('function resetNotificationCount(', alertStart);
+assert(alertStart >= 0 && alertEnd > alertStart);
+vm.runInContext(globalNotifJs.slice(alertStart, alertEnd), context);
+let badgeRefreshes = 0;
+context.updateGlobalNotificationBadge = () => { badgeRefreshes++; };
+enabled = 'false';
+context.triggerGlobalNotification('Muted alert', {id: 'muted'});
 const tests = [
   {
     name: 'profile.js: renderNotifToggleState hides badge when Alerts OFF',
@@ -30,19 +37,12 @@ const tests = [
   },
   {
     name: 'global-notifications.js: triggerGlobalNotification aborts early before updating badge when Alerts OFF',
-    pass: globalNotifJs.includes("function triggerGlobalNotification(message, notifContext = {}) {") &&
-          globalNotifJs.indexOf("localStorage.getItem('ecoTrack_notifications_enabled') === 'false'") <
-          globalNotifJs.indexOf("updateGlobalNotificationBadge(); // Re-sync from DB")
+    pass: badgeRefreshes === 0
   },
   {
     name: 'global-notifications.js: listens for storage and notifications:toggled events',
     pass: globalNotifJs.includes("e.key === 'ecoTrack_notifications_enabled'") &&
           globalNotifJs.includes("window.addEventListener('notifications:toggled'")
-  },
-  {
-    name: 'notifications.js: showGlobalNotification & updateNotificationBadge respect muted state',
-    pass: notifJs.includes("if (localStorage.getItem('ecoTrack_notifications_enabled') === 'false') return;") &&
-          notifJs.includes('renderSidebarNotificationBadge(getTriggeredNotificationCount())')
   }
 ];
 

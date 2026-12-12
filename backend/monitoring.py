@@ -20,7 +20,8 @@ from contextlib import nullcontext
 from flask import Blueprint, Response, jsonify, request, stream_with_context
 import requests
 
-from backend.control_energy import snapshot_object, target_temperature, power_setting, operating_mode_setting, epoch
+from backend.control_energy import snapshot_object, target_temperature, power_setting, operating_mode_setting, recorded_settings, epoch
+from backend.energy_prediction import EnergyPredictor, PredictionError
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS monitor_nodes (
@@ -47,6 +48,14 @@ CREATE TABLE IF NOT EXISTS monitor_samples (
 CREATE INDEX IF NOT EXISTS monitor_sample_ac_time ON monitor_samples(aircon_id,observed_at);
 CREATE INDEX IF NOT EXISTS monitor_sample_node_time ON monitor_samples(node_id,observed_at);
 CREATE INDEX IF NOT EXISTS monitor_sample_received ON monitor_samples(node_id,received_at);
+CREATE TABLE IF NOT EXISTS monitor_ac_events (
+ id TEXT PRIMARY KEY, node_id TEXT NOT NULL, device_id TEXT NOT NULL, aircon_id TEXT,
+ observed_at TEXT NOT NULL, event_type TEXT NOT NULL CHECK(event_type IN ('IR_TX','IR_RX')),
+ detail TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS monitor_ac_event_time ON monitor_ac_events(observed_at,id);
+CREATE INDEX IF NOT EXISTS monitor_ac_event_node_time ON monitor_ac_events(node_id,observed_at);
+CREATE INDEX IF NOT EXISTS monitor_ac_event_ac_time ON monitor_ac_events(aircon_id,observed_at);
 CREATE TABLE IF NOT EXISTS monitor_sync_outbox (
  id INTEGER PRIMARY KEY AUTOINCREMENT, table_name TEXT NOT NULL, object_id TEXT NOT NULL, payload TEXT NOT NULL
 );
@@ -505,6 +514,66 @@ class Monitoring:
                         source['control_snapshot'] = original.get('control_snapshot')
         return self.bridge_cloud(records)
 
+    def archive_device_events(self, records):
+        """Return the exact cloud IDs whose immutable contents are archived."""
+        archived = []
+        with self.connection() as conn:
+            conn.execute('BEGIN IMMEDIATE')
+            for record in records:
+                try:
+                    if not isinstance(record, dict) or record.get('event_type') not in ('IR_TX', 'IR_RX'):
+                        continue
+                    identifier = record.get('id')
+                    if not isinstance(identifier, str) or not re.fullmatch(r'[A-Za-z0-9_.:-]{1,160}', identifier):
+                        continue
+                    detail = record.get('detail')
+                    if not isinstance(detail, dict):
+                        continue
+                    values = (identifier, text(record.get('node_id'), 'node_id'), text(record.get('device_id'), 'device_id'),
+                              text(record['aircon_id'], 'aircon_id') if record.get('aircon_id') is not None else None,
+                              timestamp(record.get('observed_at')), record['event_type'],
+                              json.dumps(detail, sort_keys=True, separators=(',', ':'), allow_nan=False))
+                except (ValueError, TypeError):
+                    continue
+                conn.execute('''INSERT INTO monitor_ac_events VALUES(?,?,?,?,?,?,?)
+                    ON CONFLICT(id) DO NOTHING''', values)
+                saved = conn.execute('SELECT * FROM monitor_ac_events WHERE id=?', (identifier,)).fetchone()
+                if tuple(saved) == values:
+                    archived.append(identifier)
+        return archived
+
+    @staticmethod
+    def public_event(conn, row):
+        event = {key: row[key] for key in ('id', 'node_id', 'device_id', 'aircon_id', 'observed_at')}
+        detail = json.loads(row['detail'])
+        event.update(cloud_node_id=event['node_id'], ac_on=None, room_id=detail.get('room_id'),
+                     control_snapshot={'configured_state': {key: detail['state'].get(key) for key in ('mode', 'temp', 'fan')}})
+        # Association is recorded at event time. A current assignment must not
+        # turn an unassociated capture into an event for that air conditioner.
+        node = conn.execute('''SELECT id,name,aircon_name,location,aircon_type FROM monitor_nodes
+            WHERE registry_node_id=? AND aircon_id=? ORDER BY active DESC,updated_at DESC,id LIMIT 1''',
+            (event['node_id'], event['aircon_id'])).fetchone()
+        if node:
+            event.update(node_id=node['id'], sensor_name=node['name'], aircon_name=node['aircon_name'],
+                         location=node['location'], aircon_type=node['aircon_type'])
+        event['sensor_name'] = detail.get('device_name') or event.get('sensor_name') or event['device_id']
+        event['aircon_type'] = detail.get('aircon_type') or event.get('aircon_type')
+        rssi = detail.get('rssi_dbm')
+        event['rssi_dbm'] = rssi if (isinstance(rssi, (int, float)) and not isinstance(rssi, bool)
+                                   and math.isfinite(rssi) and -127 <= rssi <= 0) else None
+        connection = detail.get('connection_status')
+        event['connection_status'] = connection if connection in ('online', 'offline', 'unknown') else None
+        try:
+            event['connection_observed_at'] = timestamp(detail.get('connection_observed_at'))
+        except Invalid:
+            event['connection_observed_at'] = None
+        # The authenticated transmit acknowledgement proves the device was reachable
+        # at acknowledgement time. It supplies no historical RSSI or physical AC state.
+        if event['connection_status'] is None and row['event_type'] == 'IR_TX' and detail.get('status') == 'transmitted':
+            event['connection_status'] = 'online'
+            event['connection_observed_at'] = event['observed_at']
+        return event
+
     def public_node(self, conn, node):
         result = {key: value for key, value in active_fields(node).items() if key not in {'token_hash', 'registry_node_id', 'registry_retired'}}
         schedule = conn.execute('SELECT * FROM sensor_schedules WHERE node_id=?', (node['id'],)).fetchone()
@@ -533,14 +602,19 @@ class Monitoring:
         item['target_temperature_c'] = target_temperature(item['control_snapshot'],item.get('observed_at'))
         return item
 
-    def filters(self, include_time=True):
+    def filters(self, include_time=True, *, event_history=False):
         clauses, params = ['1=1'], []
         for key in ['aircon_id', 'node_id']:
             if request.args.get(key):
-                clauses.append(f'{key}=?')
-                params.append(request.args[key])
+                if event_history and key == 'node_id':
+                    clauses.append('''(node_id=? OR node_id=(SELECT registry_node_id FROM monitor_nodes WHERE id=?)
+                        OR node_id IN (SELECT id FROM monitor_nodes WHERE registry_node_id=?))''')
+                    params.extend([request.args[key]] * 3)
+                else:
+                    clauses.append(f'{key}=?')
+                    params.append(request.args[key])
         snapshot = request.args.get('snapshot')
-        if snapshot is not None:
+        if snapshot is not None and not event_history:
             if not re.fullmatch(r'[0-9]{1,19}', snapshot) or int(snapshot) > 9223372036854775807:
                 raise Invalid('Invalid monitoring history snapshot.')
             clauses.append('id IN (SELECT id FROM monitor_samples WHERE rowid<=?)')
@@ -733,8 +807,17 @@ class Monitoring:
 
 def register_monitoring(app, connect, key_path):
     service = Monitoring(connect, key_path)
-    from backend.control_energy import ControlHistoryEstimator
+    from backend.control_energy import ControlHistoryEstimator, HISTORY_SECONDS, MAX_CADENCE_SECONDS
     service.energy = ControlHistoryEstimator(Path(__file__).parent / 'ml' / 'control_extra_trees')
+    energy_models = {'extra_trees': service.energy}
+
+    def selected_energy_estimator():
+        model = request.args.get('model', 'extra_trees')
+        if model not in EnergyPredictor.MODELS:
+            raise PredictionError('The selected energy model is unavailable.', 404, 'MODEL_NOT_AVAILABLE')
+        if model not in energy_models:
+            energy_models[model] = ControlHistoryEstimator(Path(__file__).parent / 'ml' / ('control_' + model), model)
+        return service.energy if model == 'extra_trees' else energy_models[model]
     service.bridge_registered_history()
     app.config['MONITORING_SERVICE'] = service
     bp = Blueprint('monitoring', __name__, url_prefix='/api/monitoring')
@@ -878,7 +961,68 @@ def register_monitoring(app, connect, key_path):
     def telemetry():
         if request.method == 'POST':
             return jsonify(service.ingest(request.get_json(silent=True))), 200
-        where, params, _, _ = service.filters()
+        return history_page()
+
+    @bp.route('/device-events', methods=['GET'])
+    def device_events():
+        return history_page(event_history=True)
+
+    def recorded_log_settings(snapshot, observed_at):
+        settings = recorded_settings(snapshot, observed_at)
+        mode = settings.get('operating_mode')
+        fan = settings.get('fan_command')
+        temp = settings.get('setpoint_c')
+        return (isinstance(mode, str) and mode.strip().lower() in ('cool', 'heat', 'dry', 'auto', 'fan', 'fan_only', 'off')
+                or isinstance(fan, str) and fan.strip().lower() in ('auto', 'low', 'medium', 'high', 'max', 'quiet', 'silent', 'turbo')
+                or isinstance(temp, (int, float)) and not isinstance(temp, bool) and math.isfinite(temp))
+
+    def settings_history(conn, where, params, snapshot, limit, offset):
+        if snapshot is None:
+            limits = tuple(conn.execute('''SELECT
+                (SELECT COALESCE(MAX(rowid),0) FROM monitor_ac_events),
+                (SELECT COALESCE(MAX(rowid),0) FROM monitor_samples)''').fetchone())
+            snapshot = ':'.join(map(str, limits))
+        else:
+            if not re.fullmatch(r'[0-9]{1,19}(?::[0-9]{1,19})?', snapshot):
+                raise Invalid('Invalid monitoring history snapshot.')
+            limits = tuple(map(int, snapshot.split(':')))
+            if max(limits) > 9223372036854775807:
+                raise Invalid('Invalid monitoring history snapshot.')
+            if len(limits) == 1:
+                limits = (*limits, 0)
+
+        conn.create_function('recorded_log_settings', 2, recorded_log_settings, deterministic=True)
+        candidates = f'''WITH matched AS (
+            SELECT rowid AS entry, id, observed_at, 'event' AS source FROM monitor_ac_events
+            WHERE {where} AND rowid<=? AND (
+                (event_type='IR_TX' AND json_extract(detail,'$.status')='transmitted')
+                OR (event_type='IR_RX' AND json_extract(detail,'$.status')='decoded')
+            ) AND (
+                lower(json_extract(detail,'$.state.mode')) IN ('cool','heat','dry','auto','fan','fan_only','off')
+                OR json_type(detail,'$.state.temp') IN ('integer','real')
+                OR lower(json_extract(detail,'$.state.fan')) IN ('auto','low','medium','high','max','quiet','silent','turbo')
+            )
+            UNION ALL
+            SELECT rowid AS entry, id, observed_at, 'sample' AS source FROM monitor_samples
+            WHERE {where} AND rowid<=? AND control_snapshot IS NOT NULL
+              AND recorded_log_settings(control_snapshot, observed_at)
+        )'''
+        arguments = [*params, limits[0], *params, limits[1]]
+        count = conn.execute(candidates + ' SELECT COUNT(*) FROM matched', arguments).fetchone()[0]
+        rows = conn.execute(candidates + ''' SELECT entry, source FROM matched
+            ORDER BY observed_at DESC, source, id DESC LIMIT ? OFFSET ?''', [*arguments, limit, offset]).fetchall()
+        items = []
+        for row in rows:
+            if row['source'] == 'event':
+                event = conn.execute('SELECT * FROM monitor_ac_events WHERE rowid=?', (row['entry'],)).fetchone()
+                items.append(service.public_event(conn, event))
+            else:
+                sample = conn.execute('SELECT * FROM monitor_samples WHERE rowid=?', (row['entry'],)).fetchone()
+                items.append(service.public_sample(sample))
+        return items, count, snapshot
+
+    def history_page(event_history=False):
+        where, params, _, _ = service.filters(event_history=event_history)
         try:
             page, per_page = int(request.args.get('page', 1)), int(request.args.get('per_page', 50))
             if page < 1 or not 1 <= per_page <= 200:
@@ -888,13 +1032,18 @@ def register_monitoring(app, connect, key_path):
         with service.connection() as conn:
             conn.execute('BEGIN')
             snapshot = request.args.get('snapshot')
-            if snapshot is None:
-                snapshot = str(conn.execute('SELECT COALESCE(MAX(rowid),0) FROM monitor_samples').fetchone()[0])
-                where += ' AND rowid<=?'
-                params.append(int(snapshot))
-            count = conn.execute(f'SELECT COUNT(*) FROM monitor_samples WHERE {where}', params).fetchone()[0]
-            items = conn.execute(f'SELECT * FROM monitor_samples WHERE {where} ORDER BY observed_at DESC,id DESC LIMIT ? OFFSET ?', params + [per_page, (page - 1) * per_page]).fetchall()
-            return jsonify(items=[service.public_sample(row) for row in items], total=count, page=page, per_page=per_page, snapshot=snapshot)
+            offset = (page - 1) * per_page
+            if event_history:
+                items, count, snapshot = settings_history(conn, where, params, snapshot, per_page, offset)
+            else:
+                if snapshot is None:
+                    snapshot = str(conn.execute('SELECT COALESCE(MAX(rowid),0) FROM monitor_samples').fetchone()[0])
+                    where += ' AND rowid<=?'
+                    params.append(int(snapshot))
+                count = conn.execute(f'SELECT COUNT(*) FROM monitor_samples WHERE {where}', params).fetchone()[0]
+                rows = conn.execute(f'SELECT * FROM monitor_samples WHERE {where} ORDER BY observed_at DESC,id DESC LIMIT ? OFFSET ?', [*params, per_page, offset]).fetchall()
+                items = [service.public_sample(row) for row in rows]
+            return jsonify(items=items, total=count, page=page, per_page=per_page, snapshot=snapshot)
 
     @bp.route('/analytics')
     def analytics():
@@ -902,19 +1051,40 @@ def register_monitoring(app, connect, key_path):
 
     @bp.route('/energy-model')
     def energy_model():
-        estimator = service.energy
-        return jsonify(estimator.status())
+        try:
+            return jsonify(selected_energy_estimator().status())
+        except PredictionError as error:
+            return jsonify(available=False, error=str(error), code=error.code), error.status
 
     @bp.route('/energy')
     def sensor_energy():
+        interval_page = request.args.get('interval_page')
+        if interval_page is not None:
+            if not re.fullmatch(r'[1-9][0-9]{0,6}', interval_page):
+                raise Invalid('Choose a positive interval page number.')
+            interval_page = int(interval_page)
         where, params, start, end = service.filters(include_time=False)
-        estimator = service.energy
-        # Read recorded context before the selection; integrate only within its filters.
+        resolution = request.args.get('bucket_seconds')
+        bucket_seconds = None
+        if resolution is not None:
+            if resolution not in ('1', '60', '3600'):
+                raise Invalid('Choose seconds, minutes or hours for the chart interval.')
+            bucket_seconds = int(resolution)
+            span = datetime.fromisoformat(end.replace('Z', '+00:00')) - datetime.fromisoformat(start.replace('Z', '+00:00'))
+            if span.total_seconds() > 300 * bucket_seconds:
+                raise Invalid('Choose a shorter time window for this chart interval.')
+        try:
+            estimator = selected_energy_estimator()
+        except PredictionError as error:
+            return jsonify(available=False, energy_kwh=None, points=[], error=str(error), code=error.code), error.status
+        # Read context on both sides, then clip each observed interval to the selection.
         params[-2] = (datetime.fromisoformat(start.replace('Z', '+00:00')) - timedelta(seconds=420)).isoformat(timespec='milliseconds').replace('+00:00', 'Z')
+        after = datetime.fromisoformat(end.replace('Z', '+00:00')) + timedelta(seconds=HISTORY_SECONDS + 1.5 * MAX_CADENCE_SECONDS)
+        params[-1] = after.isoformat(timespec='milliseconds').replace('+00:00', 'Z')
         try:
             estimator.load()
         except Exception:
-            return jsonify(model=service.energy.predictor.MODEL_ID, workspace='monitoring', available=False,
+            return jsonify(model=estimator.model, workspace='monitoring', available=False,
                            energy_kwh=None, average_power_kw=None, points=[],
                            code='ENERGY_MODEL_UNAVAILABLE', reason='The trained local energy artifact could not be verified or loaded.'), 503
         with service.connection() as conn:
@@ -922,7 +1092,8 @@ def register_monitoring(app, connect, key_path):
         if len(rows) > 500000:
             return jsonify(model=service.energy.predictor.MODEL_ID,workspace='monitoring',available=False,energy_kwh=None,average_power_kw=None,points=[],
                            code='SENSOR_WINDOW_TOO_LARGE',reason='Choose a narrower date range; more than 500,000 sensor observations require estimation.')
-        return jsonify(estimator.estimate(rows,start,end,(request.args.get('start_time'),request.args.get('end_time'))))
+        return jsonify(estimator.estimate(rows,start,end,(request.args.get('start_time'),request.args.get('end_time')),
+                                          interval_page=interval_page, bucket_seconds=bucket_seconds))
 
     @bp.route('/export.csv')
     def export():

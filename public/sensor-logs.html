@@ -4,10 +4,11 @@
   <script src="./js/battery-status.js?v=1"></script>
   <script src="./js/device-labels.js?v=1"></script>
   <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <script src="./js/account-storage.js"></script>
   <script src="./js/app-mode.js?v=8"></script>
-  <title>AC Energy Forecast - EcoTrack</title>
+  <title>Energy &amp; costs - EcoTrack</title>
   <script src="./vendor/tailwindcss.js"></script><script>tailwind.config={darkMode:'class'};</script>
-  <link rel="stylesheet" href="./styles.css?v=70"><link rel="stylesheet" href="./css/sensor-workspace.css?v=18">
+  <link rel="stylesheet" href="./styles.css?v=71"><link rel="stylesheet" href="./css/sensor-workspace.css?v=18">
   <script defer src="./vendor/chart.umd.js"></script>
   <script defer src="./vendor/jspdf.umd.min.js"></script><script defer src="./vendor/jspdf.plugin.autotable.min.js"></script><script defer src="./vendor/exceljs.min.js"></script>
   <script src="./js/page-state.js?v=1"></script>
@@ -15,301 +16,88 @@
   <script defer src="./js/supabase.umd.js"></script><script defer src="./js/supabase-client.js"></script><script defer src="./js/shared.js"></script>
   <script defer src="./js/eco-data-bus.js"></script>
   <script defer src="./js/skeletons.js?v=2"></script>
-  <script defer src="./js/future-cost.js?v=8"></script><script defer src="./js/report-rules.js?v=1"></script><script defer src="./js/sensor-reports.js?v=18"></script><script defer src="./js/aircon-state.js?v=2"></script><script defer src="./js/sensor-workspace.js?v=53"></script>
-  <link rel="stylesheet" href="./css/future-cost.css?v=5">
-  <link rel="stylesheet" href="./css/sensor-forecast.css?v=11">
+  <script defer src="./js/chart-help.js?v=3"></script><script defer src="./js/forecast-navigation.js?v=1"></script><script defer src="./js/energy-budget.js?v=3"></script><script defer src="./js/future-cost.js?v=12"></script><script defer src="./js/report-rules.js?v=2"></script><script defer src="./js/aircon-state.js?v=2"></script><script defer src="./js/sensor-reports.js?v=22"></script><script defer src="./js/energy-comparison.js?v=3"></script><script defer src="./js/sensor-workspace.js?v=68"></script>
+  <link rel="stylesheet" href="./css/future-cost.css?v=7">
+  <link rel="stylesheet" href="./css/sensor-forecast.css?v=22">
   <link rel="stylesheet" href="./css/export-progress.css?v=1">
 </head>
-<body class="app-shell" data-sensor-page="logs">
-  <div class="flex h-screen overflow-hidden">
+<body class="app-shell" data-sensor-page="logs" data-export-content="blank">
+  <div class="flex h-screen overflow-hidden forecast-shell">
     <main class="sensor-main">
       <header class="sensor-header sensor-forecast-header">
         <div class="sensor-forecast-header-top">
           <div class="sensor-forecast-title">
             <button type="button" class="sensor-button sensor-menu" id="sensorMenu" aria-label="Open navigation" aria-controls="sidebar" aria-expanded="false"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
             <span class="sensor-forecast-dot" aria-hidden="true"></span>
-            <h1>AC Energy Forecast</h1>
+            <div class="forecast-page-heading"><h1>Energy &amp; costs</h1></div>
           </div>
-          <div class="sensor-forecast-periods" role="group" aria-label="Forecast period">
-            <button type="button" class="header-period-btn active" data-period="daily" aria-pressed="true"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg><span>Daily</span></button>
-            <button type="button" class="header-period-btn" data-period="weekly" aria-pressed="false"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m22 12-4 0-3 9-6-18-3 9H2"/></svg><span>Weekly</span></button>
-            <button type="button" class="header-period-btn" data-period="monthly" aria-pressed="false"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg><span>Monthly</span></button>
-          </div>
-          <div class="sensor-actions sensor-forecast-actions">
-            <button type="button" class="sensor-button primary sensor-top-consumers" id="openTopConsumersModalBtn" aria-haspopup="dialog" title="View AC device energy consumption by building, floor, room, AC device and aircon type"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M18 20V10M12 20V4M6 20v-6"/></svg><span>Top Consumers</span><span class="sensor-consumer-info">INFO</span></button>
+          <div class="sensor-actions sensor-forecast-actions"><div class="forecast-model-picker"><label for="sensorModel">Model</label><select id="sensorModel" aria-label="Prediction model" aria-describedby="sensorModelHelp"><option value="extra_trees">Extra Trees</option><option value="random_forest">Random Forest</option><option value="xgboost">XGBoost</option></select><span id="sensorModelHelp" class="sr-only">Applies to historical charts and future predictions.</span></div>
+            <button type="button" class="sensor-button primary sensor-top-consumers" id="openTopConsumersModalBtn" aria-haspopup="dialog" title="View AC controller energy consumption by building, floor, room, AC controller and aircon type"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M18 20V10M12 20V4M6 20v-6"/></svg><span>Top Consumers</span></button>
             <button type="button" class="sensor-button sensor-forecast-tariff" id="sensorTariff" title="Change electricity tariff"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8Z"/></svg><span>Tariff: <strong id="headerTariffDisplay">Not configured</strong></span></button>
-            <button type="button" class="sensor-button primary" id="headerExportPdfBtn" data-export="pdf" aria-describedby="sensorExportStatus"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 15A7 7 0 1 1 16 8h2a4.5 4.5 0 0 1 2 8M12 12v9m-4-4 4 4 4-4"/></svg><span>Export PDF</span></button>
+            <button type="button" class="sensor-button" id="headerExportPdfBtn" data-export="pdf" aria-describedby="sensorExportStatus"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 15A7 7 0 1 1 16 8h2a4.5 4.5 0 0 1 2 8M12 12v9m-4-4 4 4 4-4"/></svg><span>Export PDF</span></button>
             <button type="button" class="sensor-button primary" id="headerExportExcelBtn" data-export="xlsx" aria-describedby="sensorExportStatus"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8ZM14 2v6h6M8 13h8M8 17h8"/></svg><span>Export Excel</span></button>
-            <button type="button" class="sensor-button sensor-forecast-refresh" id="sensorRefresh" aria-label="Refresh AC device readings" title="Refresh AC device readings"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5M6.1 7a7 7 0 0 1 11.5-2L20 8M4 16l2.4 3A7 7 0 0 0 18 17"/></svg></button>
+            <button type="button" class="sensor-button sensor-forecast-refresh" id="sensorRefresh" aria-label="Refresh AC controller readings" title="Refresh AC controller readings"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5M6.1 7a7 7 0 0 1 11.5-2L20 8M4 16l2.4 3A7 7 0 0 0 18 17"/></svg></button>
           </div>
         </div>
-        <div class="sensor-forecast-filters" data-sidebar-divider="top">
-          <div class="sensor-forecast-field"><label for="sensorSelect"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 8v8M8 12h8M4 4h16v16H4z"/></svg>AC Device:</label><select id="sensorSelect" class="header-filter-pill-select"><option value="">All AC Devices</option></select></div>
-          <div class="sensor-forecast-field sensor-date-field"><label for="sensorDateSelect"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>Date:</label><div class="sensor-date-controls"><select id="sensorDateSelect" class="header-filter-pill-select" aria-label="Observation period"></select><input id="sensorFrom" class="header-filter-pill-select" type="date" aria-label="Custom observation date" title="Custom observation date (UTC+08:00)"></div></div>
-          <div class="sensor-forecast-field sensor-time-field"><label for="sensorTimeStart"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>Time:</label><div class="header-time-pill sensor-time-controls"><input id="sensorTimeStart" type="time" class="header-time-input" aria-label="Start time" title="Start time (UTC+08:00)"><span>to</span><input id="sensorTimeEnd" type="time" class="header-time-input" aria-label="End time" title="End time (UTC+08:00)"><button type="button" id="sensorClearTime" aria-label="Clear time filter" title="Clear time filter"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button></div></div>
-          <div class="sensor-forecast-meta"><span class="sr-only" id="sensorConnection" role="status">Connecting to local readings…</span></div>
-          <button type="button" class="sensor-button primary fc-launch-button" id="openFutureCostBtn" aria-haspopup="dialog"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m13 2-9 12h7l-1 8 10-12h-7l1-8Z"/></svg><span>AC Future Cost</span></button>
-        </div>
+        <details id="historyFilters" open><summary>History filters</summary>
+        <div class="sensor-forecast-filters" data-sidebar-divider="top" aria-label="History filters">
+          <div class="forecast-period-field"><span class="forecast-filter-label" id="historyPeriodLabel">History interval</span><div class="sensor-forecast-periods" role="group" aria-labelledby="historyPeriodLabel"><button type="button" class="header-period-btn active" data-period="daily" aria-pressed="true">Daily</button><button type="button" class="header-period-btn" data-period="weekly" aria-pressed="false">Weekly</button><button type="button" class="header-period-btn" data-period="monthly" aria-pressed="false">Monthly</button></div></div>
+          <div class="sensor-forecast-field"><label for="sensorSelect">AC controller</label><select id="sensorSelect" class="header-filter-pill-select"><option value="">All AC Controllers</option></select></div>
+          <div class="sensor-forecast-field sensor-date-field"><label for="sensorDateSelect">Observation date</label><div class="sensor-date-controls"><select id="sensorDateSelect" class="header-filter-pill-select" aria-label="Observation period"></select><input id="sensorFrom" class="header-filter-pill-select" type="date" aria-label="Custom observation date" title="Custom observation date (UTC+08:00)"></div></div>
+          <div class="sensor-forecast-field sensor-time-field"><span class="sensor-time-label" id="sensorTimeLabel">Time window</span><div class="sensor-time-controls" role="group" aria-labelledby="sensorTimeLabel"><label class="sensor-time-bound" for="sensorTimeStart"><span>From</span><input id="sensorTimeStart" type="time" aria-label="Start time" title="Start time (UTC+08:00)"></label><label class="sensor-time-bound" for="sensorTimeEnd"><span>To</span><input id="sensorTimeEnd" type="time" aria-label="End time" title="End time (UTC+08:00)"></label><button type="button" id="sensorClearTime" aria-label="Clear time filter" title="Clear time filter"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button></div></div>
+          <div class="sensor-forecast-meta"><span class="forecast-connection" id="sensorConnection" role="status">Connecting to local readings…</span><span class="forecast-filter-note">History filters apply to charts. Choose Plan future use for projections.</span></div>
+        </div></details>
       </header>
-      <div class="sensor-content"><div class="sensor-content-inner"><div id="sensorError" class="sensor-error" role="alert" hidden></div><div id="sensorApp" aria-busy="true"><div class="sensor-empty"><strong>Loading local AC device records</strong><p>Reading recorded measurements.</p></div></div></div></div>
+      <div class="sensor-content"><div class="sensor-content-inner"><div id="sensorError" class="sensor-error" role="alert" hidden></div><div id="sensorApp" aria-busy="true"><div class="sensor-empty"><strong>Loading local AC controller records</strong><p>Reading recorded measurements.</p></div></div></div></div>
     </main>
   </div>
-  <button type="button" class="sensor-backdrop" id="sensorBackdrop" aria-label="Close navigation"></button><template id="sensorForecastTemplate"><div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          <!-- KPI CARD 1: ENERGY CONSUMED -->
-          <div class="analytics-glass-card rounded-2xl p-5 flex flex-col justify-between min-h-[160px] relative overflow-hidden transition-all duration-200 hover:border-amber-500/40">
-            <div class="flex items-center justify-between">
-              <span class="text-slate-500 dark:text-gray-400 text-[11px] font-bold uppercase tracking-wider">
-                <span id="kpiEnergyLabel">ESTIMATED ENERGY</span>
-              </span>
-              <div class="w-8 h-8 rounded-xl bg-amber-500/10 dark:bg-amber-500/15 border border-amber-500/20 flex items-center justify-center text-amber-500">
-                <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor">
-                  <path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z" />
-                </svg>
-              </div>
-            </div>
-            <div class="my-2">
-              <div class="flex items-baseline gap-1.5">
-                <span id="kpiEnergyVal" class="text-3xl lg:text-4xl font-black text-slate-900 dark:text-white tracking-tight font-mono">--</span>
-                <span id="kpiEnergyUnit" class="text-sm font-bold text-slate-400 dark:text-gray-400">kWh</span>
-              </div>
-              <div class="flex items-center gap-1.5 mt-1 text-xs">
-                <span id="kpiEnergyTrend" class="font-extrabold text-emerald-600 dark:text-emerald-400">--</span>
-                <span id="kpiEnergyTrendLabel" class="text-slate-500 dark:text-gray-400">synchronizing telemetry...</span>
-              </div>
-            </div>
-            <div class="pt-3 border-t border-slate-100 dark:border-white/5 flex items-center justify-between text-[11px]">
-              <span class="text-slate-500 dark:text-gray-400">Average draw</span>
-              <span id="kpiAvgLoad" class="font-mono font-bold text-slate-700 dark:text-gray-300">-- kW</span>
-            </div>
-            <!-- Hidden backward-compatibility elements for ML energy model -->
-            <div class="hidden" id="kpiTargetBudget"></div>
-            <div class="hidden" id="kpiBudgetOver"></div>
-            <div class="hidden" id="energyConsumption">--</div>
-            <div class="hidden" id="aiSuggestion">Calculated draw</div>
-          </div>
-
-          <!-- KPI CARD 2: ESTIMATED COST -->
-          <div class="analytics-glass-card rounded-2xl p-5 flex flex-col justify-between min-h-[160px] relative overflow-hidden transition-all duration-200 hover:border-emerald-500/40">
-            <div class="flex items-center justify-between">
-              <span class="text-slate-500 dark:text-gray-400 text-[11px] font-bold uppercase tracking-wider">
-                <span id="kpiCostLabel">ESTIMATED COST</span>
-              </span>
-              <div class="w-8 h-8 rounded-xl bg-emerald-500/10 dark:bg-emerald-500/15 border border-emerald-500/20 flex items-center justify-center text-emerald-500">
-                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2">
-                  <rect x="2" y="6" width="20" height="12" rx="2" />
-                  <circle cx="12" cy="12" r="2.5" />
-                  <path d="M6 12h.01M18 12h.01" />
-                </svg>
-              </div>
-            </div>
-            <div class="my-2">
-              <div class="flex items-baseline">
-                <span id="kpiCostVal" class="text-3xl lg:text-4xl font-black text-emerald-600 dark:text-emerald-400 tracking-tight font-mono">--</span>
-              </div>
-              <div class="flex items-center gap-1.5 mt-1 text-xs">
-                <span id="kpiCostTrend" class="font-extrabold text-emerald-600 dark:text-emerald-400">--</span>
-                <span id="kpiCostTrendLabel" class="text-slate-500 dark:text-gray-400">synchronizing telemetry...</span>
-              </div>
-            </div>
-            <div class="pt-3 border-t border-slate-100 dark:border-white/5 flex items-center justify-between text-[11px]">
-              <span class="text-slate-500 dark:text-gray-400">Electricity rate</span>
-              <span id="kpiCostRate" class="font-mono font-bold text-emerald-600 dark:text-emerald-400">Not configured</span>
-            </div>
-            <!-- Hidden backward-compatibility elements -->
-            <div class="hidden" id="estBillValue">--</div>
-            <div class="hidden" id="estBillPeriod">Daily</div>
-          </div>
-
-          <!-- KPI CARD 3: AIRCON RUNTIME -->
-          <div class="analytics-glass-card rounded-2xl p-5 flex flex-col justify-between min-h-[160px] relative overflow-hidden transition-all duration-200 hover:border-cyan-500/40">
-            <div class="flex items-center justify-between">
-              <span class="text-slate-500 dark:text-gray-400 text-[11px] font-bold uppercase tracking-wider"
-                title="Observed span from the first to last confirmed AC-on reading each day. Utilization sums bounded sessions per unit; long gaps are excluded from utilization.">
-                <span id="kpiRuntimeLabel">FACILITY OPERATIONAL SPAN</span>
-              </span>
-              <div class="w-8 h-8 rounded-xl bg-cyan-500/10 dark:bg-cyan-500/15 border border-cyan-500/20 flex items-center justify-center text-cyan-500">
-                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2">
-                  <circle cx="12" cy="12" r="10" />
-                  <polyline points="12 6 12 12 16 14" />
-                </svg>
-              </div>
-            </div>
-            <div class="my-2">
-              <div class="flex items-baseline gap-1.5">
-                <span id="kpiRuntimeVal" class="text-3xl lg:text-4xl font-black text-slate-900 dark:text-white tracking-tight">--</span>
-                <span id="kpiRuntimeUnit" class="text-sm font-bold text-slate-400 dark:text-gray-400">hrs</span>
-              </div>
-              <div class="flex items-center gap-1.5 mt-1 text-xs">
-                <span id="kpiRuntimeTrend" class="font-extrabold text-cyan-600 dark:text-cyan-400">--</span>
-                <span id="kpiRuntimeTrendLabel" class="text-slate-500 dark:text-gray-400">synchronizing telemetry...</span>
-              </div>
-            </div>
-            <div class="pt-3 border-t border-slate-100 dark:border-white/5 flex items-center justify-between text-[11px]">
-              <span id="kpiUtilizationLabel" class="text-slate-500 dark:text-gray-400">Daily utilization factor</span>
-              <span id="kpiUtilization" class="font-mono font-bold text-cyan-600 dark:text-cyan-400">-- hrs / unit</span>
-            </div>
-            <!-- Hidden backward-compatibility elements -->
-            <div class="hidden" id="avgTemp">--</div>
-          </div>
-
-          <!-- KPI CARD 4: ACTIVE AIRCONS -->
-          <div class="analytics-glass-card rounded-2xl p-5 flex flex-col justify-between min-h-[160px] relative overflow-hidden transition-all duration-200 hover:border-emerald-500/40">
-            <div class="flex items-center justify-between">
-              <span class="text-slate-500 dark:text-gray-400 text-[11px] font-bold uppercase tracking-wider">
-                <span id="kpiActiveLabel">ACTIVE AIRCONS</span>
-              </span>
-              <div class="w-8 h-8 rounded-xl bg-emerald-500/10 dark:bg-emerald-500/15 border border-emerald-500/20 flex items-center justify-center text-emerald-500">
-                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2">
-                  <path d="M12 12c-2.8 0-5-2.2-5-5s2.2-5 5-5c1.4 0 2.6.6 3.5 1.5M12 12c0 2.8 2.2 5 5 5s5-2.2 5-5c0-1.4-.6-2.6-1.5-3.5M12 12c0-2.8-2.2-5-5-5S2 9.2 2 12c0 1.4.6 2.6 1.5 3.5M12 12c2.8 0 5 2.2 5 5s-2.2 5-5 5c-1.4 0-2.6-.6-3.5-1.5" />
-                </svg>
-              </div>
-            </div>
-            <div class="my-2">
-              <div class="flex items-baseline">
-                <span id="kpiActiveUnits" class="text-3xl lg:text-4xl font-black text-slate-900 dark:text-white tracking-tight">--</span>
-                <span id="kpiTotalUnits" class="text-xl font-bold text-slate-400 dark:text-gray-400"></span>
-              </div>
-              <div class="flex items-center gap-1.5 mt-1 text-xs">
-                <span id="kpiCapacityPct" class="font-extrabold text-emerald-600 dark:text-emerald-400">--</span>
-                <span id="kpiFleetStatusLabel" class="text-slate-500 dark:text-gray-400">Loading live fleet telemetry...</span>
-              </div>
-            </div>
-            <div class="pt-3 border-t border-slate-100 dark:border-white/5 flex items-center justify-between text-[11px]">
-              <span class="text-slate-500 dark:text-gray-400" id="kpiIdleLabel">Standby / Idle Units</span>
-              <span id="kpiIdleUnits" class="font-mono font-bold text-slate-700 dark:text-gray-300">--</span>
-            </div>
-            <!-- Hidden backward-compatibility elements -->
-            <div class="hidden" id="avgRotation">--</div>
-            <div class="hidden" id="totalRecords">0</div>
-            <div class="hidden" id="kpiCapacityBar"></div>
-          </div>
-        </div>
-
-        <!-- ======================================================== -->
-        <!-- ROW 2: MIDDLE 2-COLUMN CHARTS GRID                       -->
-        <!-- ======================================================== -->
-        <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
-
-          <!-- LEFT CHART: ENERGY CONSUMPTION TREND -->
-          <div class="analytics-glass-card rounded-2xl p-5 sm:p-6 flex flex-col justify-between">
-            <div>
-              <div class="flex flex-wrap items-center justify-between gap-3 mb-2">
-                <div>
-                  <h3 class="eco-primary-text text-base font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
-                    Energy Consumption Trend
-                    <span class="w-2 h-2 rounded-full bg-emerald-400 shadow-[0_0_8px_#10b981]"></span>
-                  </h3>
-                  <p class="text-xs text-slate-500 dark:text-gray-400 mt-0.5" id="energyTrendSubtitle">Aircon electricity usage over time across all zones</p>
-                </div>
-              </div>
-
-              <!-- Custom Legend -->
-              <div class="sensor-chart-legend flex items-center gap-5 text-xs text-slate-500 dark:text-gray-400 my-3">
-                <span class="flex items-center gap-2">
-                  <span class="w-3.5 h-1 rounded-full bg-emerald-400"></span>
-                  <span class="font-medium text-slate-700 dark:text-gray-300">Estimated Energy (kWh)</span>
-                </span>
-                <span class="flex items-center gap-2">
-                  <span class="w-3.5 h-0.5 border-t border-dashed border-slate-400 dark:border-gray-500"></span>
-                  <span id="trendBaselineLegend">Prev. Period Baseline (-- kWh avg)</span>
-                </span>
-              </div>
-            </div>
-
-            <!-- Canvas -->
-            <div class="relative w-full h-64 sm:h-72 my-2">
-              <canvas id="energyTrendChart"></canvas>
-              <div id="energyTrendEmpty" role="status" class="absolute inset-0 items-center justify-center flex-col gap-1 pointer-events-none text-sm text-slate-500 dark:text-gray-400" style="display: none;"><strong>Waiting for readings</strong><span class="text-xs">Awaiting usable confirmed operating data</span></div>
-            </div>
-
-            <!-- Footer Stats -->
-            <div class="pt-4 border-t border-slate-100 dark:border-white/5 flex flex-wrap items-center justify-between text-xs text-slate-500 dark:text-gray-400 gap-2">
-              <div><span id="trendLowPrefix">Daily Low</span>: <strong id="trendLow" class="text-slate-800 dark:text-white font-mono font-bold">--</strong></div>
-              <div><span id="trendPeakPrefix">Daily Peak</span>: <strong id="trendPeak" class="text-amber-500 dark:text-amber-400 font-mono font-bold">--</strong></div>
-              <div><span id="trendTotalPrefix">Daily Total</span>: <strong id="trendTotal" class="text-emerald-600 dark:text-emerald-400 font-mono font-bold">--</strong></div>
-            </div>
-          </div>
-
-          <!-- RIGHT CHART: ESTIMATED ELECTRICITY COST -->
-          <div class="analytics-glass-card rounded-2xl p-5 sm:p-6 flex flex-col justify-between">
-            <div>
-              <div class="sensor-cost-heading flex items-start justify-between gap-3 mb-2">
-                <div>
-                  <h3 class="eco-primary-text text-base font-extrabold text-slate-900 dark:text-white">Estimated Electricity Cost</h3>
-                  <p class="text-xs text-slate-500 dark:text-gray-400" id="estimatedCostSubtitle">
-                    Electricity Rate: <span id="costCardRate" class="font-bold text-amber-600 dark:text-amber-400">Not configured</span>
-                  </p>
-                </div>
-                <!-- Highlight Stat -->
-                <div class="text-right">
-                  <span class="text-[10px] uppercase font-bold text-slate-400 dark:text-gray-500 tracking-wider">Selected Period Cost</span>
-                  <div id="costTodayCost" class="text-2xl sm:text-3xl font-black text-emerald-600 dark:text-emerald-400 font-mono tracking-tight">--</div>
-                </div>
-              </div>
-
-              <!-- Cycle / Prev Period / Variance Stats -->
-              <div class="flex flex-wrap items-center gap-6 text-xs text-slate-500 dark:text-gray-400 my-3">
-                <div>Selected Period: <strong id="costCurrentCycle" class="font-mono text-slate-800 dark:text-white">--</strong></div>
-                <div>Prev. Period: <strong id="costPrevPeriod" class="font-mono text-slate-600 dark:text-gray-400">--</strong></div>
-                <div>Variance: <strong id="costVariance" class="font-mono text-slate-500 dark:text-gray-400 font-extrabold">--</strong></div>
-              </div>
-            </div>
-
-            <!-- Canvas -->
-            <div class="relative w-full h-64 sm:h-72 my-2">
-              <canvas id="estimatedCostChart"></canvas>
-              <div id="estimatedCostEmpty" role="status" class="absolute inset-0 items-center justify-center flex-col gap-1 pointer-events-none text-sm text-slate-500 dark:text-gray-400" style="display: none;"><strong>Waiting for readings</strong><span class="text-xs">Awaiting usable confirmed operating data</span></div>
-            </div>
-
-            <!-- Footer -->
-            <div class="pt-4 border-t border-slate-100 dark:border-white/5 text-center text-xs text-slate-400 dark:text-gray-500">
-              Cost = estimated energy × electricity rate.
-            </div>
-          </div>
-        </div>
-
-        <!-- ======================================================== -->
-        <!-- ROW 3: CONSUMPTION VS COST (DUAL-AXIS CORRELATION)       -->
-        <!-- ======================================================== -->
-        <div class="analytics-glass-card rounded-2xl p-5 sm:p-6 space-y-4">
-          <div class="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <div class="flex items-center gap-2">
-                <h3 class="eco-primary-text text-base font-extrabold text-slate-900 dark:text-white">Consumption vs Cost</h3>
-
-              </div>
-              <p class="text-xs text-slate-500 dark:text-gray-400 mt-0.5">
-                Estimated energy and cost over the selected period.
-              </p>
-            </div>
-
-          </div>
-
-          <!-- Legend & Tag -->
-          <div class="flex flex-wrap items-center justify-between gap-4 text-xs text-slate-500 dark:text-gray-400 pt-1">
-            <div class="flex items-center gap-5">
-              <span class="flex items-center gap-1.5">
-                <span class="w-3 h-3 rounded-full bg-cyan-400"></span>
-                <span id="dualAxisEnergyLegend" class="text-slate-700 dark:text-gray-300 font-medium">Energy (Left Axis)</span>
-              </span>
-              <span class="flex items-center gap-1.5">
-                <span class="w-3 h-3 rounded-sm bg-emerald-500"></span>
-                <span id="dualAxisCostLegend" class="text-slate-700 dark:text-gray-300 font-medium">Cost (Right Axis)</span>
-              </span>
-            </div>
-            <span class="text-slate-400 dark:text-gray-500 text-[11px] font-medium" id="dualAxisPeriodBadge">
-              Synchronized 7-Day Observation Interval
-            </span>
-          </div>
-
-          <!-- Canvas -->
-          <div class="relative w-full h-64 sm:h-80">
-            <canvas id="dualAxisChart"></canvas>
-              <div id="dualAxisEmpty" role="status" class="absolute inset-0 items-center justify-center flex-col gap-1 pointer-events-none text-sm text-slate-500 dark:text-gray-400" style="display: none;"><strong>Waiting for readings</strong><span class="text-xs">Awaiting usable confirmed operating data</span></div>
-          </div>
-        </div>
-
-        </template><template id="sensorTariffTemplate"><div id="tariffSettingsModal" class="sensor-reference-modal">
+  <button type="button" class="sensor-backdrop" id="sensorBackdrop" aria-label="Close navigation"></button><template id="sensorForecastTemplate">
+  <nav class="forecast-section-nav" aria-label="Forecast page sections">
+    <a href="#forecastOverview" aria-current="page">History</a>
+    <a href="#futureCostPanel">Plan future use</a>
+    <a href="#energyBudgetPanel">Manage budgets</a>
+    <a href="#sensorLogTitle">Device logs</a>
+  </nav>
+  <section id="forecastOverview" class="forecast-overview" aria-labelledby="forecastOverviewTitle">
+    <div class="forecast-section-heading"><div><h2 id="forecastOverviewTitle">Historical estimates</h2><p id="forecastSelectionLabel">Selected observation period · UTC+08:00</p></div></div>
+    <div class="forecast-metrics">
+      <article class="analytics-glass-card forecast-metric"><div class="forecast-metric-heading"><h3 id="kpiEnergyLabel">ENERGY USE</h3><span class="forecast-icon"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m13 2-9 12h7l-1 8 10-12h-7l1-8Z"/></svg></span></div><div class="forecast-metric-value"><strong id="kpiEnergyVal">—</strong><span id="kpiEnergyUnit" hidden>kWh</span></div><p class="forecast-metric-context"><span id="kpiEnergyTrend">Model output</span><span id="kpiEnergyTrendLabel">Awaiting readings</span></p><div class="forecast-metric-footer"><span>Modeled average draw</span><strong id="kpiAvgLoad">—</strong></div><div hidden><span id="kpiTargetBudget"></span><span id="kpiBudgetOver"></span><span id="energyConsumption">—</span><span id="aiSuggestion">Calculated draw</span></div></article>
+      <article class="analytics-glass-card forecast-metric"><div class="forecast-metric-heading"><h3 id="kpiCostLabel">ELECTRICITY COST</h3><span class="forecast-icon"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="15" rx="3"/><path d="M3 9h18m-5 5h2"/></svg></span></div><div class="forecast-metric-value forecast-value-accent"><strong id="kpiCostVal">—</strong></div><p class="forecast-metric-context"><span id="kpiCostTrend">Set tariff</span><span id="kpiCostTrendLabel"></span></p><div class="forecast-metric-footer"><span>Electricity rate</span><strong id="kpiCostRate">Not configured</strong></div><div hidden><span id="estBillValue">—</span><span id="estBillPeriod">Daily</span></div></article>
+      <article class="analytics-glass-card forecast-metric"><div class="forecast-metric-heading"><h3 id="kpiActiveLabel">AC SET TO ON</h3><span class="forecast-icon"><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="2"/><path d="M10 10C4 8 6 2 10 3c3 0 3 4 2 7m2 0c2-6 8-4 7 0 0 3-4 3-7 2m0 2c6 2 4 8 0 7-3 0-3-4-2-7m-2 0c-2 6-8 4-7 0 0-3 4-3 7-2"/></svg></span></div><div class="forecast-metric-value"><strong id="kpiActiveUnits">—</strong><span id="kpiTotalUnits"></span></div><p class="forecast-metric-context" id="kpiFleetStatusLabel">Loading Aircon Control settings…</p><div class="forecast-metric-footer"><span id="kpiIdleLabel">Set to OFF</span><strong id="kpiIdleUnits">—</strong></div><div hidden><span id="avgRotation">—</span><span id="totalRecords">0</span></div></article>
+    </div>
+  </section>
+  <section id="forecastComparison" class="forecast-panel forecast-trend" aria-labelledby="forecastTrendTitle">
+    <div class="forecast-panel-heading">
+      <div><h2 id="forecastTrendTitle">Estimated energy by interval</h2><p id="energyTrendSubtitle">Estimated from recorded AC settings</p></div>
+      <div class="energy-chart-actions"><label class="forecast-series-picker">Show <select id="historyChartUnit"><option value="kwh">Energy (kWh)</option><option value="php">Cost (₱)</option></select></label>
+        <button type="button" class="sensor-button" id="expandEnergyChart" aria-haspopup="dialog">Expand chart</button></div>
+    </div>
+    <dl class="energy-chart-summary" id="energyTrendSummary" hidden>
+      <div><dt>Period total</dt><dd data-total></dd></div>
+      <div><dt>Highest interval</dt><dd data-peak></dd></div>
+    </dl>
+    <div class="forecast-chart"><canvas id="energyTrendChart" role="img" aria-labelledby="forecastTrendTitle" aria-describedby="energyTrendSummary energyTrendSubtitle"></canvas><div id="energyTrendEmpty" role="status" class="sensor-forecast-empty"><strong>Waiting for readings</strong><span></span></div></div>
+    <details id="intervalDetails" open><summary>Interval values and coverage</summary><div class="energy-budget-table"><table><thead><tr><th>Recorded interval (UTC+08)</th><th>AC controller</th><th>Estimated kWh</th><th>Estimated cost</th><th>Covered AC-hours</th></tr></thead><tbody id="intervalValueRows"></tbody></table></div>
+    <nav id="energyIntervalPages" class="sensor-pagination" aria-label="Interval table pages" hidden>
+      <span id="energyIntervalRange" aria-live="polite"></span>
+      <div><button type="button" id="energyIntervalPrevious" class="sensor-button">Previous intervals</button>
+      <button type="button" id="energyIntervalNext" class="sensor-button">Next intervals</button></div>
+    </nav></details>
+  </section>
+  <section class="forecast-panel" id="periodComparison" aria-labelledby="periodComparisonTitle">
+    <h2 id="periodComparisonTitle">Compare observation periods</h2>
+    <div class="energy-budget-table"><table><thead><tr><th>Period (UTC+08)</th><th>Estimated kWh</th><th>Covered AC-hours</th><th>kWh per covered AC-hour</th></tr></thead><tbody id="periodComparisonRows"></tbody></table></div>
+    <p class="forecast-chart-caption">Less observation time can lower the total even when the hourly draw stays the same.</p>
+  </section>
+  <section class="forecast-panel energy-budget-panel" id="energyBudgetPanel" aria-labelledby="energyBudgetTitle">
+    <div class="forecast-panel-heading"><div><span class="forecast-eyebrow">PER AC · SELECTED OBSERVATION PERIOD</span><h2 id="energyBudgetTitle">Energy &amp; cost budgets</h2><p id="energyBudgetScope">Choose an observation period</p></div><div class="budget-limits"><span class="budget-limit"><span id="budgetLimitDisplay">0</span> <small>kWh / AC</small></span><span class="budget-limit"><span id="budgetCostDisplay">₱0.00</span> <small>/ AC</small></span></div></div>
+    <form id="energyBudgetForm" class="energy-budget-form"><label class="budget-threshold" for="budgetAmount">Energy / AC <span><input id="budgetAmount" type="number" min="0" step="0.01" value="0" required aria-describedby="budgetAppliedState"> kWh</span></label><label class="budget-threshold" for="budgetCostAmount">Cost / AC <span>₱ <input id="budgetCostAmount" type="number" min="0" step="0.01" value="0" required aria-describedby="budgetAppliedState"></span></label><label class="budget-enable"><input id="budgetEnabled" type="checkbox">Enable alerts</label><label class="budget-threshold" for="budgetThreshold">Warn at <span><input id="budgetThreshold" type="number" min="1" max="100" step="1" value="80" required> %</span></label><button type="submit" class="sensor-button primary">Apply</button><span id="budgetAppliedState" role="status">Set a budget to enable alerts</span></form>
+    <p id="budgetSaveStatus" class="forecast-filter-note" role="status"></p><p id="budgetDataState" class="forecast-filter-note"></p>
+    <div class="energy-budget-table" role="region" aria-label="Per AC energy and peso budgets" tabindex="0"><table><thead><tr><th>AC unit</th><th>Energy</th><th>Cost</th><th>Budget used</th><th>Status</th></tr></thead><tbody id="energyBudgetRows"><tr><td colspan="5">Waiting for AC data.</td></tr></tbody></table></div>
+    <details class="budget-help"><summary>How alerts work</summary><p>Set a kWh budget, a peso budget, or both. Zero leaves that limit off. Each AC is checked separately for the selected observation period and model. Cost = kWh × tariff; no tariff means cost is unavailable. An 80% warning on ₱1,000 alerts at ₱800, then ₱1,000. Alerts run while this page is open.</p></details>
+  </section>
+  <section id="futureCostPanel" class="fc-inline" aria-labelledby="futureCostTitle"><h2 id="futureCostTitle">AC Future Cost</h2><p>Loading planning controls…</p></section>
+</template><template id="sensorTariffTemplate"><div id="tariffSettingsModal" class="sensor-reference-modal">
     <div class="modal-pop bg-white dark:bg-[#0c1328] border border-slate-200 dark:border-white/10 rounded-2xl shadow-2xl max-w-lg w-full overflow-hidden">
       <!-- Modal Header -->
       <div class="bg-gradient-to-r from-amber-500/20 via-teal-500/10 to-transparent p-5 border-b border-slate-100 dark:border-white/10 flex items-center justify-between">
@@ -343,7 +131,7 @@
             <span class="absolute inset-y-0 right-0 flex items-center pr-3.5 pointer-events-none text-xs font-bold text-slate-400">/ kWh</span>
           </div>
           <p class="text-[11px] text-slate-400 dark:text-gray-500 mt-1">
-            Enter your utility rate to enable cost estimates.
+            Enter your utility rate to enable cost predictions.
           </p>
         </div>
 
@@ -362,11 +150,11 @@
         <div class="p-3 rounded-xl bg-slate-100 dark:bg-black/30 border border-slate-200/60 dark:border-white/5 space-y-1.5">
           <div class="text-[11px] font-bold text-slate-500 dark:text-gray-400 uppercase tracking-wider">Live Impact Preview</div>
           <div class="text-xs text-slate-700 dark:text-gray-300 flex justify-between">
-            <span>Estimated Fleet Bill Impact:</span>
+            <span>Fleet cost:</span>
             <strong id="tariffPreviewBill" class="font-mono text-emerald-600 dark:text-emerald-400 font-bold">--</strong>
           </div>
           <div class="text-[11px] text-slate-400 dark:text-gray-500">
-            The rate applies immediately to estimates and reports.
+            Applies to charts and reports.
           </div>
         </div>
 
@@ -389,224 +177,101 @@
         </div>
       </form>
     </div>
-  </div></template><template id="sensorConsumersTemplate"><div id="topConsumersModal" class="sensor-reference-modal">
-    <div class="modal-pop bg-white dark:bg-[#0c1328] border border-slate-200 dark:border-white/10 rounded-2xl shadow-2xl max-w-4xl w-full max-h-[92vh] flex flex-col overflow-hidden">
-      
-      <!-- Modal Header -->
-      <div class="bg-gradient-to-r from-emerald-500/20 via-teal-500/15 to-transparent p-4 sm:p-5 border-b border-slate-100 dark:border-white/10 flex items-center justify-between shrink-0">
-        <div class="flex items-center gap-3">
-          <div class="w-10 h-10 rounded-xl bg-emerald-500/20 text-emerald-500 flex items-center justify-center font-bold shrink-0">
-            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2">
-              <path d="M18 20V10" />
-              <path d="M12 20V4" />
-              <path d="M6 20v-6" />
-            </svg>
+  </div></template><template id="sensorConsumersTemplate">
+    <div id="topConsumersModal" class="sensor-reference-modal">
+      <div class="sensor-consumer-shell">
+        <svg width="0" height="0" class="sensor-consumer-symbols" aria-hidden="true" focusable="false">
+            <symbol id="sensor-consumer-icon-building" viewBox="0 0 24 24"><path d="M4 21V5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v16M2 21h20M9 21v-4h6v4M8 8h1m6 0h1M8 12h1m6 0h1"/></symbol>
+            <symbol id="sensor-consumer-icon-floor" viewBox="0 0 24 24"><path d="m12 3 9 5-9 5-9-5 9-5Zm-9 9 9 5 9-5M3 16l9 5 9-5"/></symbol>
+            <symbol id="sensor-consumer-icon-room" viewBox="0 0 24 24"><path d="M4 21h16M6 21V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v16M14 12h.01"/></symbol>
+            <symbol id="sensor-consumer-icon-device" viewBox="0 0 24 24"><rect x="5" y="4" width="14" height="16" rx="2"/><path d="M9 8h6m-6 4h6m-6 4h2"/></symbol>
+            <symbol id="sensor-consumer-icon-aircon" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="9" rx="2"/><path d="M7 11h10m-9 6v2m4-2v3m4-3v2"/></symbol>
+        </svg>
+        <header class="sensor-consumer-header">
+          <span class="sensor-consumer-header-icon"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 4v16h16M8 16v-3m4 3V9m4 7V6"/></svg></span>
+          <div class="sensor-consumer-heading">
+            <h2 id="topConsumersModalTitle">Energy by location & AC</h2>
+            <p>Compare energy use by location, device, and aircon type.</p>
           </div>
-          <div>
-            <div class="flex items-center gap-2">
-              <h3 id="topConsumersModalTitle" class="eco-primary-text text-base sm:text-lg font-black text-slate-900 dark:text-white">
-                Highest Estimated Energy Breakdown
-              </h3>
-              <span class="px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30">
-                Peak Insights
-              </span>
-            </div>
-            <p class="text-xs text-slate-500 dark:text-gray-400 mt-0.5">
-              Experimental estimates across Buildings, Floors, Rooms, AC Devices, and Aircon Equipment
-            </p>
-          </div>
-        </div>
-        <button id="closeTopConsumersModalBtn" data-close-reference aria-label="Close consumption breakdown" type="button" class="w-8 h-8 rounded-lg flex items-center justify-center text-gray-400 hover:text-slate-900 dark:hover:text-white hover:bg-gray-100 dark:hover:bg-white/10 transition-colors border-0 bg-transparent cursor-pointer font-bold text-xl leading-none">&times;</button>
-      </div>
-
-      <!-- Modal Body -->
-      <div class="p-4 sm:p-6 space-y-6 overflow-y-auto flex-1">
-
-        <!-- Scope & Tariff Evaluation Banner -->
-        <div class="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200/80 dark:border-white/10 flex flex-wrap items-center justify-between gap-3 text-xs">
-          <div class="flex items-center gap-2">
-            <span class="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse"></span>
-            <span class="text-slate-600 dark:text-gray-300">
-              Active Scope: <strong id="modalScopePeriod" class="text-slate-900 dark:text-white uppercase font-black">Daily</strong> • Tariff Multiplier: <strong id="modalScopeTariff" class="text-amber-600 dark:text-amber-400 font-mono font-bold">Not configured</strong>
-            </span>
-          </div>
-          <div class="text-slate-500 dark:text-gray-400 text-xs">
-            Evaluated Fleet Total: <strong id="modalScopeTotalKwh" class="text-emerald-600 dark:text-emerald-400 font-mono font-black">--</strong> (<strong id="modalScopeTotalCost" class="text-emerald-600 dark:text-emerald-400 font-mono font-black">--</strong>)
-          </div>
-        </div>
-
-        <div id="sensorConsumerState" class="sensor-consumer-state" role="status" aria-live="polite"></div>
-        <div id="sensorConsumerContent" hidden>
-        <p id="sensorConsumerNote" class="sensor-consumer-note"></p>
-
-        <!-- 5 Top Category Highlights Cards -->
-        <div>
-          <div class="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-gray-400 mb-2.5 flex items-center gap-1.5">
-            <span>🏆 Primary Energy Consumers (#1 In Each Category)</span>
-          </div>
-          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
-            
-            <!-- 1. Top Building -->
-            <div class="p-3.5 rounded-xl bg-gradient-to-b from-blue-500/10 to-transparent border border-blue-500/30 flex flex-col justify-between space-y-2">
-              <div class="flex items-center justify-between">
-                <span class="text-[10px] font-black uppercase text-blue-600 dark:text-blue-400 tracking-wider">Top Building</span>
-                <span class="w-6 h-6 rounded-lg bg-blue-500/20 text-blue-500 flex items-center justify-center text-xs">🏢</span>
+          <button id="closeTopConsumersModalBtn" data-close-reference class="sensor-consumer-close" aria-label="Close consumption breakdown" type="button"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
+        </header>
+        <div class="sensor-consumer-body">
+          <dl class="sensor-consumer-scope">
+            <div><dt>Selected period and controllers</dt><dd id="modalScopePeriod">Daily</dd></div>
+            <div><dt>Tariff</dt><dd id="modalScopeTariff">Not configured</dd></div>
+            <div><dt>Total estimated energy</dt><dd><span id="modalScopeTotalKwh">--</span> <span id="modalScopeTotalCost">--</span></dd></div>
+          </dl>
+          <div id="sensorConsumerState" class="sensor-consumer-state" role="status" aria-live="polite"></div>
+          <div id="sensorConsumerContent" hidden>
+            <section aria-labelledby="sensorConsumerLeadersTitle">
+              <h3 class="sensor-consumer-section-title" id="sensorConsumerLeadersTitle">Highest estimated energy use by category</h3>
+              <p id="consumerLeadersHelp" class="consumer-leaders-help">Each row groups the same period’s energy a different way. For example, a room’s energy also counts toward its floor and building.</p>
+              <div class="consumer-leaders-frame">
+                <table class="consumer-leaders" aria-labelledby="sensorConsumerLeadersTitle" aria-describedby="consumerLeadersHelp">
+                  <thead><tr><th scope="col">Category</th><th scope="col">Highest consumer</th><th scope="col">Est. energy</th><th scope="col">Est. cost</th><th scope="col">Share of total</th></tr></thead>
+                  <tbody id="consumerLeadersBody"></tbody>
+                </table>
               </div>
-              <div>
-                <div id="topBuildingName" class="text-xs font-black text-slate-900 dark:text-white truncate" title="Top Building">--</div>
-                <div class="flex items-baseline gap-1 mt-1">
-                  <span id="topBuildingKwh" class="text-xl font-black text-blue-600 dark:text-blue-400 font-mono">--</span>
-                  <span class="text-[10px] text-slate-400 font-bold">kWh</span>
-                </div>
-              </div>
-              <div class="pt-2 border-t border-slate-200/50 dark:border-white/5 flex items-center justify-between text-[11px]">
-                <span id="topBuildingCost" class="font-mono font-bold text-slate-700 dark:text-gray-300">--</span>
-                <span id="topBuildingShare" class="font-black text-blue-600 dark:text-blue-400">--%</span>
-              </div>
-            </div>
-
-            <!-- 2. Top Floor -->
-            <div class="p-3.5 rounded-xl bg-gradient-to-b from-purple-500/10 to-transparent border border-purple-500/30 flex flex-col justify-between space-y-2">
-              <div class="flex items-center justify-between">
-                <span class="text-[10px] font-black uppercase text-purple-600 dark:text-purple-400 tracking-wider">Top Floor</span>
-                <span class="w-6 h-6 rounded-lg bg-purple-500/20 text-purple-500 flex items-center justify-center text-xs">📑</span>
-              </div>
-              <div>
-                <div id="topFloorName" class="text-xs font-black text-slate-900 dark:text-white truncate" title="Top Floor">--</div>
-                <div class="flex items-baseline gap-1 mt-1">
-                  <span id="topFloorKwh" class="text-xl font-black text-purple-600 dark:text-purple-400 font-mono">--</span>
-                  <span class="text-[10px] text-slate-400 font-bold">kWh</span>
-                </div>
-              </div>
-              <div class="pt-2 border-t border-slate-200/50 dark:border-white/5 flex items-center justify-between text-[11px]">
-                <span id="topFloorCost" class="font-mono font-bold text-slate-700 dark:text-gray-300">--</span>
-                <span id="topFloorShare" class="font-black text-purple-600 dark:text-purple-400">--%</span>
-              </div>
-            </div>
-
-            <!-- 3. Top Room -->
-            <div class="p-3.5 rounded-xl bg-gradient-to-b from-amber-500/10 to-transparent border border-amber-500/30 flex flex-col justify-between space-y-2">
-              <div class="flex items-center justify-between">
-                <span class="text-[10px] font-black uppercase text-amber-600 dark:text-amber-400 tracking-wider">Top Room</span>
-                <span class="w-6 h-6 rounded-lg bg-amber-500/20 text-amber-500 flex items-center justify-center text-xs">🚪</span>
-              </div>
-              <div>
-                <div id="topRoomName" class="text-xs font-black text-slate-900 dark:text-white truncate" title="Top Room">--</div>
-                <div class="flex items-baseline gap-1 mt-1">
-                  <span id="topRoomKwh" class="text-xl font-black text-amber-600 dark:text-amber-400 font-mono">--</span>
-                  <span class="text-[10px] text-slate-400 font-bold">kWh</span>
-                </div>
-              </div>
-              <div class="pt-2 border-t border-slate-200/50 dark:border-white/5 flex items-center justify-between text-[11px]">
-                <span id="topRoomCost" class="font-mono font-bold text-slate-700 dark:text-gray-300">--</span>
-                <span id="topRoomShare" class="font-black text-amber-600 dark:text-amber-400">--%</span>
-              </div>
-            </div>
-
-            <!-- 4. Top AC Device -->
-            <div class="p-3.5 rounded-xl bg-gradient-to-b from-emerald-500/10 to-transparent border border-emerald-500/30 flex flex-col justify-between space-y-2">
-              <div class="flex items-center justify-between">
-                <span class="text-[10px] font-black uppercase text-emerald-600 dark:text-emerald-400 tracking-wider">Top AC Device</span>
-                <span class="w-6 h-6 rounded-lg bg-emerald-500/20 text-emerald-500 flex items-center justify-center text-xs">🎛</span>
-              </div>
-              <div>
-                <div id="topControlName" class="text-xs font-black text-slate-900 dark:text-white truncate" title="Top AC Device">--</div>
-                <div class="flex items-baseline gap-1 mt-1">
-                  <span id="topControlKwh" class="text-xl font-black text-emerald-600 dark:text-emerald-400 font-mono">--</span>
-                  <span class="text-[10px] text-slate-400 font-bold">kWh</span>
-                </div>
-              </div>
-              <div class="pt-2 border-t border-slate-200/50 dark:border-white/5 flex items-center justify-between text-[11px]">
-                <span id="topControlCost" class="font-mono font-bold text-slate-700 dark:text-gray-300">--</span>
-                <span id="topControlShare" class="font-black text-emerald-600 dark:text-emerald-400">--%</span>
-              </div>
-            </div>
-
-            <!-- 5. Top Aircon Type -->
-            <div class="p-3.5 rounded-xl bg-gradient-to-b from-cyan-500/10 to-transparent border border-cyan-500/30 flex flex-col justify-between space-y-2">
-              <div class="flex items-center justify-between">
-                <span class="text-[10px] font-black uppercase text-cyan-600 dark:text-cyan-400 tracking-wider">Top Aircon Type</span>
-                <span class="w-6 h-6 rounded-lg bg-cyan-500/20 text-cyan-500 flex items-center justify-center text-xs">❄</span>
-              </div>
-              <div>
-                <div id="topAirconTypeName" class="text-xs font-black text-slate-900 dark:text-white truncate" title="Top Aircon Type">--</div>
-                <div class="flex items-baseline gap-1 mt-1">
-                  <span id="topAirconTypeKwh" class="text-xl font-black text-cyan-600 dark:text-cyan-400 font-mono">--</span>
-                  <span class="text-[10px] text-slate-400 font-bold">kWh</span>
-                </div>
-              </div>
-              <div class="pt-2 border-t border-slate-200/50 dark:border-white/5 flex items-center justify-between text-[11px]">
-                <span id="topAirconTypeCost" class="font-mono font-bold text-slate-700 dark:text-gray-300">--</span>
-                <span id="topAirconTypeShare" class="font-black text-cyan-600 dark:text-cyan-400">--%</span>
-              </div>
-            </div>
-
-          </div>
-        </div>
-
-        <!-- Interactive Category Switcher & Leaderboard Table -->
-        <div class="space-y-3">
-          <div class="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-100 dark:border-white/10">
-            <span class="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-gray-300">
-              📊 Category Consumption Leaderboard
-            </span>
-
-            <!-- Category Switcher Tabs -->
-            <div class="sensor-consumer-tabs" id="consumersTabContainer">
-              <button type="button" class="consumer-tab-btn active" data-category="buildings">
-                🏢 Buildings
-              </button>
-              <button type="button" class="consumer-tab-btn" data-category="floors">
-                📑 Floors
-              </button>
-              <button type="button" class="consumer-tab-btn" data-category="rooms">
-                🚪 Rooms
-              </button>
-              <button type="button" class="consumer-tab-btn" data-category="sensors">
-                🎛 AC Devices
+            </section>
+            <section class="sensor-consumer-leaderboard" aria-labelledby="sensorConsumerLeaderboardTitle">
+              <h3 class="sensor-consumer-section-title" id="sensorConsumerLeaderboardTitle"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 10h18M8 10v9"/></svg> Category Consumption Leaderboard</h3>
+              <div class="sensor-consumer-tabs" id="consumersTabContainer">
+              <button type="button" class="consumer-tab-btn active" data-category="locations">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><use href="#sensor-consumer-icon-building"/></svg> By location
               </button>
               <button type="button" class="consumer-tab-btn" data-category="airconTypes">
-                ❄ Aircon Types
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><use href="#sensor-consumer-icon-aircon"/></svg> Aircon Types
               </button>
-            </div>
-          </div>
-
-          <!-- Leaderboard Table Card -->
-          <div class="eco-table-frame border border-slate-200 dark:border-white/10 rounded-xl overflow-hidden shadow-xs">
-            <table class="eco-data-table w-full text-left border-collapse">
-              <thead class="bg-slate-50 dark:bg-[#070d1e] text-[11px] font-bold text-slate-500 dark:text-gray-400 uppercase tracking-wider border-b border-slate-200 dark:border-white/10">
-                <tr>
-                  <th scope="col" class="px-4 py-3">Rank</th>
-                  <th scope="col" class="px-4 py-3" id="leaderboardNameHeader">Entity Name</th>
-                  <th scope="col" class="px-4 py-3">Consumption Share</th>
-                  <th scope="col" class="px-4 py-3">Energy (kWh)</th>
-                  <th scope="col" class="px-4 py-3">Estimated Cost (₱)</th>
-                  <th scope="col" class="px-4 py-3 text-right">Estimate Basis</th>
-                </tr>
-              </thead>
-              <tbody id="topConsumersTableBody" class="divide-y divide-slate-100 dark:divide-white/5 text-xs text-slate-800 dark:text-gray-200">
-                <!-- Rows injected dynamically by the sensor workspace. -->
-              </tbody>
-            </table>
+              </div>
+              <div class="eco-table-frame sensor-consumer-table">
+                <table class="eco-data-table" aria-labelledby="sensorConsumerLeaderboardTitle">
+                  <thead>
+                    <tr>
+                    <th scope="col">Rank</th>
+                    <th scope="col" id="leaderboardNameHeader">Location / AC controller</th>
+                    <th scope="col">Consumption Share</th>
+                    <th scope="col">Energy (kWh)</th>
+                    <th scope="col">Estimated Cost (₱)</th>
+                    <th scope="col">Estimate Basis</th>
+                    </tr>
+                  </thead>
+                  <tbody id="topConsumersTableBody"></tbody>
+                </table>
+              </div>
+            </section>
+            <p id="sensorConsumerNote" class="sensor-consumer-note"></p>
           </div>
         </div>
-
-        </div>
+        <footer class="sensor-consumer-footer">
+          <p>Ranks use experimental covered energy only. A configured tariff is required for cost.</p>
+          <button type="button" id="closeTopConsumersBtn" class="sensor-button" data-close-reference aria-label="Close consumption breakdown">Close</button>
+        </footer>
       </div>
-
-      <!-- Modal Footer -->
-      <div class="p-4 bg-slate-50 dark:bg-[#070d1e] border-t border-slate-100 dark:border-white/10 flex items-center justify-between gap-3 shrink-0">
-        <div class="text-[11px] text-slate-500 dark:text-gray-400">
-          Ranks use experimental covered energy only. A configured tariff is required for cost.
-        </div>
-        <div class="flex items-center gap-2">
-          <button type="button" id="closeTopConsumersBtn" data-close-reference aria-label="Close consumption breakdown" class="px-5 py-2 bg-slate-200 hover:bg-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-white rounded-xl text-xs font-bold transition-all border-0 cursor-pointer">
-            Close
-          </button>
-        </div>
-      </div>
-
     </div>
-  </div></template><div id="sensorDialogs"></div>
+  </template>
+  <template id="energyTimeTemplate">
+    <section class="forecast-panel energy-time-panel">
+      <div class="forecast-panel-heading"><div><h2 id="energyTimeTitle">Estimated energy by interval</h2>
+        <p id="energyTimeDescription"></p></div>
+        <button class="sensor-button" type="button" data-close-reference autofocus>Close</button></div>
+      <div class="energy-time-controls">
+        <div class="energy-time-scale" role="group" aria-label="Chart time scale">
+          <button type="button" class="sensor-button" data-seconds="3600" aria-pressed="true">Hours</button>
+          <button type="button" class="sensor-button" data-seconds="60" aria-pressed="false">Minutes</button>
+          <button type="button" class="sensor-button" data-seconds="1" aria-pressed="false">Seconds</button>
+        </div>
+        <label class="forecast-series-picker">Go to <input id="energyTimeJump" type="datetime-local" class="sensor-input"></label>
+      </div>
+      <div class="energy-time-range"><button type="button" class="sensor-button" id="energyTimePrevious">Previous</button>
+        <strong id="energyTimeRange" aria-live="polite"></strong><button type="button" class="sensor-button" id="energyTimeNext">Next</button></div>
+      <dl class="energy-chart-summary" id="energyTimeSummary" hidden>
+        <div><dt>Window total</dt><dd data-total></dd></div>
+        <div><dt id="energyTimePeakLabel">Highest hour</dt><dd data-peak></dd></div>
+      </dl>
+      <div class="forecast-chart"><canvas id="energyTimeChart" role="img" aria-labelledby="energyTimeTitle energyTimeRange" aria-describedby="energyTimeSummary"></canvas>
+        <p id="energyTimeStatus" role="status"></p></div>
+    </section>
+  </template><div id="sensorDialogs"></div>
+<aside id="budgetAlertToast" class="budget-alert-toast" role="alert" hidden><strong>AC budget alert</strong><p id="budgetAlertMessage"></p><button id="budgetDismissAlert" type="button">Dismiss</button></aside>
 </body>
 </html>

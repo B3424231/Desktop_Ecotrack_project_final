@@ -63,10 +63,10 @@ try {
   const archiveFiles = allEntries.filter(file => !asar.statFile(archive, nativeArchivePath(file)).files);
   const archiveSet = new Set(archiveFiles);
   const extract = file => asar.extractFile(archive, nativeArchivePath(file));
-  const activePages = ['analytics.html', 'telemetry.html', 'dashboard.html', 'control.html', 'nodes.html',
+  const activePages = ['telemetry.html', 'dashboard.html', 'control.html', 'nodes.html',
     'ir-library.html', 'scheduler.html', 'rules.html', 'Notification.html', 'staff.html', 'sensor-logs.html'];
-  check('All 11 active application pages are included', activePages.every(file => archiveSet.has('public/' + file)), { pages: activePages });
-  const required = new Set([...activePages.map(file => 'public/' + file), 'public/login.html', 'public/profile.html',
+  check('All active application pages are included', activePages.every(file => archiveSet.has('public/' + file)), { pages: activePages });
+  const required = new Set([...activePages.map(file => 'public/' + file), 'public/analytics.html', 'public/login.html', 'public/profile.html',
     'public/sidebar-template.html', 'public/styles.css', ...filesUnder(path.join(root, 'src')).map(file => normalized(path.relative(root, file))),
     ...filesUnder(path.join(root, 'public/js')).map(file => normalized(path.relative(root, file))),
     ...filesUnder(path.join(root, 'public/css')).map(file => normalized(path.relative(root, file))),

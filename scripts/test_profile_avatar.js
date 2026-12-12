@@ -5,6 +5,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { URLSearchParams } = require('node:url');
 const vm = require('node:vm');
 const root = path.resolve(process.env.ECOTRACK_PROFILE_ROOT || path.join(__dirname, '..'));
 const source = fs.readFileSync(path.join(root, 'public/js/profile.js'), 'utf8');
@@ -35,6 +36,7 @@ function harness(profile = account('admin-b'), initial = {}) {
   };
   let remote = profile;
   const context = vm.createContext({
+    URLSearchParams,
     document: {
       getElementById: id => elements[id] || null,
       querySelectorAll: () => [],

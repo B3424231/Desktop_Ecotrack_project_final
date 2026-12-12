@@ -100,14 +100,39 @@ const results=[];
  await page.locator('#sensorLogTable').screenshot({path:path.join(out,'forecast-blower-fan-column.png')});
  assert.match(await page.locator('#energyTrendSubtitle').innerText(),/recorded intervals|setpoint/i);
  await page.locator('#openTopConsumersModalBtn').click();await page.waitForFunction(()=>document.querySelector('#sensorDialog')?.textContent.includes('0.010'));
+ const rankTable = page.locator('#topConsumersTableBody');
+ for (const name of [/IC building/i, /Floor 1/i, /Room 1/i]) {
+   const branch = rankTable.getByRole('button', {name});
+   assert.equal(await branch.getAttribute('aria-expanded'), 'false');
+   await branch.click();
+   assert.equal(await branch.getAttribute('aria-expanded'), 'true');
+ }
+ assert.match(await rankTable.locator('tr').last().innerText(), /Window AC/);
+ await rankTable.getByRole('button', {name:/IC building/i}).click();
+ assert.equal(await rankTable.getByRole('button', {name:/Room 1/i}).count(), 0);
+ await page.getByRole('tab',{name:'Aircon Types'}).click();
+ assert.match(await rankTable.innerText(), /Window/);
  assert.doesNotMatch(await page.locator('#sensorDialog').innerText(),/5 minutes|five minutes/i);
  await page.screenshot({path:path.join(out,'one-minute-rankings.png'),fullPage:true});
  await page.keyboard.press('Escape');
  for(const [selector,filename] of [['#headerExportPdfBtn','sensor-logs.pdf'],['#headerExportExcelBtn','sensor-logs.xlsx']]){
    const downloaded=page.waitForEvent('download',{timeout:30000});
    await page.locator(selector).click();
-   const download=await downloaded;assert.equal(download.suggestedFilename(),filename);
+   const download=await downloaded;assert.match(download.suggestedFilename(),/^EcoTrack_AC_Energy_Report_.*\.(pdf|xlsx)$/);
    assert.equal(await download.failure(),null);await download.saveAs(path.join(out,filename));
+   const bytes = fs.readFileSync(path.join(out,filename));
+   if (filename.endsWith('.pdf')) {
+     const pdf = bytes.toString('latin1');
+     assert.equal((pdf.match(/\/Type \/Page\b/g) || []).length, 1);
+     assert.doesNotMatch(pdf, /\b(?:BT|Do)\b/);
+   } else {
+     const sheets = await page.evaluate(async data => {
+       const workbook = new ExcelJS.Workbook();
+       await workbook.xlsx.load(new Uint8Array(data));
+       return workbook.worksheets.map(sheet => sheet.actualRowCount);
+     }, Array.from(bytes));
+     assert.deepEqual(sheets, [0]);
+   }
    await page.waitForFunction(()=>!document.querySelector('#headerExportPdfBtn').disabled);
  }
  results.push('Actual PDF and Excel toolbar buttons download files; Analytics/Telemetry badges removed; AC Monitoring sidebar label retained');

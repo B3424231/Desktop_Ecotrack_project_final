@@ -126,12 +126,29 @@ from backend.energy_prediction import EnergyPredictor, PredictionError
 
 energy_predictor = EnergyPredictor(os.path.join(
     PROJECT_ROOT, 'backend', 'ml', 'control_extra_trees'))
+additional_energy_predictors = {
+    model: EnergyPredictor(os.path.join(PROJECT_ROOT, 'backend', 'ml', 'control_' + model), model)
+    for model in ('random_forest', 'xgboost')
+}
+
+
+def selected_energy_predictor(model=None):
+    if model is None or model == 'extra_trees':
+        return energy_predictor
+    if isinstance(model, str) and model in additional_energy_predictors:
+        return additional_energy_predictors[model]
+    raise PredictionError('Choose Extra Trees, Random Forest or XGBoost.', 404, 'MODEL_NOT_AVAILABLE')
+
+
+def model_readiness():
+    return {model: selected_energy_predictor(model).health() for model in EnergyPredictor.MODELS}
 
 
 def prediction_error_response(error):
     return {'error': str(error), 'error_code': error.code,
             'model': EnergyPredictor.MODEL_ID,
-            'available_models': [EnergyPredictor.MODEL_ID],
+            'available_models': [key for key, value in model_readiness().items()
+                                 if value.get('prediction_status') == 'research_estimate_ready'],
             'prediction_status': 'unavailable',
             'physical_accuracy_validated': False}, error.status
 
@@ -139,12 +156,15 @@ def prediction_error_response(error):
 class HealthResource(Resource):
     """Report actual model readiness without representing estimates as telemetry."""
     def get(self):
+        models = model_readiness()
+        ready = [key for key, value in models.items() if value.get('prediction_status') == 'research_estimate_ready']
         return {
             'status': 'healthy',
             'service': 'EcoTrack Machine Learning Backend',
             'timestamp': datetime.now().isoformat(),
             'version': '3.0.0',
-            **energy_predictor.health()
+            **energy_predictor.health(),
+            'models_available': ready, 'energy_prediction_models': ready, 'model_status': models
         }, 200
 
 
@@ -152,8 +172,8 @@ class PredictionFeaturesResource(Resource):
     """The exact inputs, reference scope and explicit modeled scenarios."""
     def get(self):
         try:
-            return energy_predictor.features(
-                request.args.get('model', EnergyPredictor.MODEL_ID)), 200
+            model = request.args.get('model', EnergyPredictor.MODEL_ID)
+            return selected_energy_predictor(model).features(model), 200
         except PredictionError as error:
             return prediction_error_response(error)
         except Exception:
@@ -166,8 +186,8 @@ class PredictionMetricsResource(Resource):
     """Return the stored test evaluation against generated targets only."""
     def get(self):
         try:
-            return energy_predictor.metrics(
-                request.args.get('model', EnergyPredictor.MODEL_ID)), 200
+            model = request.args.get('model', EnergyPredictor.MODEL_ID)
+            return selected_energy_predictor(model).metrics(model), 200
         except PredictionError as error:
             return prediction_error_response(error)
         except Exception:
@@ -180,7 +200,8 @@ class EnergyPredictionResource(Resource):
     """Estimate a fixed future hour; never write predictions into sensor history."""
     def post(self):
         try:
-            return energy_predictor.predict(request.get_json(silent=True)), 200
+            data = request.get_json(silent=True)
+            return selected_energy_predictor(data.get('model') if isinstance(data, dict) else None).predict(data), 200
         except PredictionError as error:
             return prediction_error_response(error)
         except Exception:
@@ -193,7 +214,8 @@ class RecordedEnergyPredictionResource(Resource):
     """Use recorded control columns with the existing trained reference model."""
     def post(self):
         try:
-            return energy_predictor.predict_recorded(request.get_json(silent=True)), 200
+            data = request.get_json(silent=True)
+            return selected_energy_predictor(data.get('model') if isinstance(data, dict) else None).predict_recorded(data), 200
         except PredictionError as error:
             return prediction_error_response(error)
         except Exception:
@@ -236,38 +258,6 @@ def normalize_logged_ac_state(item):
         if state in ('off', 'false', '0', 'standby', 'idle', 'stopped'):
             return 0
     return None
-
-
-def analytics_recording_power(item):
-    """Read the saved power setting; connectivity never implies AC power."""
-    snapshot = item.get('control_snapshot')
-    if isinstance(snapshot, str):
-        snapshot = json.loads(snapshot)
-    best, best_time = None, float('-inf')
-    if isinstance(snapshot, dict):
-        for key, time_key in [('configured_state', None), ('desired_state', 'commanded_at'),
-                              ('reported_state', 'reported_at'), ('observed_remote_state', 'observed_remote_at')]:
-            state = snapshot.get(key)
-            if not isinstance(state, dict):
-                continue
-            raw = state.get('power')
-            if raw is None:
-                continue
-            power = True if raw is True or raw == 1 or str(raw).lower() in ('on', 'true', '1') else (
-                False if raw is False or raw == 0 or str(raw).lower() in ('off', 'false', '0') else None)
-            stamp = snapshot.get(time_key) if time_key else None
-            if key == 'observed_remote_state' and isinstance(snapshot.get('observed_remote_field_at'), dict):
-                stamp = snapshot['observed_remote_field_at'].get('power') or stamp
-            try:
-                timestamp = datetime.fromisoformat(normalize_telemetry_timestamp(stamp)).timestamp() if stamp else 0
-            except (ValueError, TypeError, AttributeError):
-                timestamp = 0
-            if timestamp >= best_time:
-                best, best_time = power, timestamp
-    if best is not None:
-        return best
-    explicit = normalize_logged_ac_state(item)
-    return bool(explicit) if explicit is not None else None
 
 
 def serialize_control_snapshot(value):
@@ -543,6 +533,33 @@ def sync_cloud_telemetry_once():
         return {**result, 'fetched': len(records), 'backlog_fetched': backlog_fetched, 'backlog_error': backlog_error, 'import_conflict': import_conflict, **cleanup}
 
 
+def sync_cloud_device_events_once():
+    """Archive private IR event staging rows before acknowledging their exact IDs."""
+    url = os.getenv('SUPABASE_URL', '').rstrip('/')
+    key = os.getenv('SUPABASE_SERVICE_ROLE_KEY')
+    if not url or not key:
+        return 0
+    endpoint = url + '/rest/v1/ecotrack_ac_device_events'
+    headers = {'apikey': key, 'Authorization': 'Bearer ' + key}
+    response = requests.get(endpoint, headers=headers, timeout=(10, 30), params={
+        'select': 'id,node_id,device_id,aircon_id,observed_at,event_type,detail',
+        'order': 'observed_at.asc,id.asc', 'limit': '100'})
+    if response.status_code == 404 and response.json().get('code') == 'PGRST205':
+        return 0  # Older cloud deployments have no staging table yet.
+    response.raise_for_status()
+    records = response.json()
+    if not isinstance(records, list):
+        raise ValueError('Invalid cloud AC device events response.')
+    archived = monitoring_service.archive_device_events(records) if records else []
+    if archived:
+        ids = ','.join(f'"{identifier}"' for identifier in archived)
+        acknowledged = requests.delete(endpoint, headers=headers, timeout=(10, 30), params={'id': f'in.({ids})'})
+        acknowledged.raise_for_status()
+    if len(archived) != len(records):
+        raise ValueError('Invalid or conflicting AC device events were retained in Supabase.')
+    return len(archived)
+
+
 def start_telemetry_sync():
     """Run automatic cloud ingestion independently of an open dashboard page."""
     global _telemetry_sync_thread
@@ -556,11 +573,17 @@ def start_telemetry_sync():
         try:
             while not _telemetry_sync_stop.is_set():
                 try:
+                    device_events = sync_cloud_device_events_once()
+                    _telemetry_sync_status['device_event_error'] = None
+                except (requests.RequestException, ValueError, TypeError, AttributeError, sqlite3.Error) as exc:
+                    device_events = 0
+                    _telemetry_sync_status['device_event_error'] = str(exc)
+                try:
                     result = sync_cloud_telemetry_once()
                     if failures:
                         print('[Telemetry Sync] Cloud connection restored; synchronization resumed.')
                     failures = 0
-                    wait_seconds = 1 if result['fetched'] == 500 or result.get('backlog_fetched') == 500 or (result.get('cleanup_pending') and not result.get('cleanup_error')) else 15
+                    wait_seconds = 1 if device_events == 100 or result['fetched'] == 500 or result.get('backlog_fetched') == 500 or (result.get('cleanup_pending') and not result.get('cleanup_error')) else 15
                 except (requests.RequestException, ValueError, TypeError, KeyError, sqlite3.Error) as exc:
                     failures += 1
                     connection_failure = isinstance(exc, (requests.ConnectionError, requests.Timeout))

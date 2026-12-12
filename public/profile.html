@@ -4,6 +4,7 @@
 <head>
   <script src="./js/battery-status.js?v=1"></script>
   <script src="./js/device-labels.js?v=1"></script>
+  <script src="./js/account-storage.js"></script>
   <script src="./js/app-mode.js?v=8"></script>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -15,7 +16,7 @@
     }
   </script>
   <link rel="stylesheet" href="./styles.css?v=70">
-  <link rel="stylesheet" href="./css/profile-tabs.css?v=2">
+  <link rel="stylesheet" href="./css/profile-tabs.css?v=3">
   <script src="./js/page-state.js?v=1"></script>
   <script src="./js/sidebar.js?v=2"></script>
   <script src="./js/sidebar-loader.js?v=33"></script>
@@ -33,6 +34,14 @@
   <script src="./js/eco-data-bus.js"></script>
   <script src="./js/skeletons.js"></script>
   <script src="./js/maintenance-modal.js?v=80"></script>
+  <style>
+    .profile-identity > div:last-child { min-width:0; overflow-wrap:anywhere; }
+    .profile-identity svg { flex-shrink:0; }
+    @media(max-width:600px) {
+      .profile-identity { flex-direction:column; align-items:flex-start; gap:1rem; }
+      #avatarContainer > div { width:5rem; height:5rem; }
+    }
+  </style>
 </head>
 
 <body data-device-mode-profile class="app-shell bg-gray-50 dark:bg-[#0a0f1d] transition-colors duration-200">
@@ -104,15 +113,7 @@
               class="absolute top-0 left-0 right-0 h-32 bg-gradient-to-r from-emerald-50/50 to-teal-50/50 dark:from-emerald-950/25 dark:to-teal-950/25 opacity-60">
             </div>
 
-            <!-- Subtle leaf patterns via SVG -->
-            <svg
-              class="absolute right-0 top-0 text-emerald-100/50 dark:text-[#10b981]/5 w-64 h-64 -translate-y-10 translate-x-10 pointer-events-none"
-              viewBox="0 0 200 200" fill="currentColor">
-              <path d="M20,100 Q60,20 180,10 Q140,90 100,160 Q60,230 20,100 Z" />
-              <path d="M60,130 Q100,60 190,50 Q160,120 120,180 Q80,240 60,130 Z" opacity="0.6" />
-            </svg>
-
-            <div class="relative flex items-center gap-6 w-full md:w-auto md:flex-1">
+            <div class="profile-identity relative flex items-center gap-6 w-full md:w-auto md:flex-1">
               <div class="relative group cursor-pointer" id="avatarContainer" title="Click to upload profile photo">
                 <div
                   class="w-32 h-32 rounded-full bg-emerald-100/50 dark:bg-emerald-950/20 border-4 border-white dark:border-[#0c1328] flex items-center justify-center text-[#10b981] shadow-sm overflow-hidden relative">
@@ -153,7 +154,7 @@
                       <line x1="16" y1="2" x2="16" y2="6" />
                       <line x1="8" y1="2" x2="8" y2="6" />
                       <line x1="3" y1="10" x2="21" y2="10" />
-                    </svg> Joined on <span id="profile-joined">May 15, 2024</span></div>
+                    </svg> Joined on <span id="profile-joined">Unavailable</span></div>
                   <div class="flex items-center gap-2"><svg viewBox="0 0 24 24" width="16" height="16" fill="none"
                       stroke="#10b981" stroke-width="2">
                       <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z" />
@@ -165,20 +166,6 @@
 
             <div
               class="relative w-full md:w-1/3 flex flex-col space-y-6 md:pl-10 md:border-l border-gray-100 dark:border-white/5">
-              <div class="flex items-start gap-4">
-                <div
-                  class="mt-1 w-8 h-8 rounded-full bg-emerald-50 dark:bg-emerald-950/40 flex items-center justify-center text-[#10b981] shrink-0">
-                  <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2">
-                    <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
-                  </svg>
-                </div>
-                <div>
-                  <p class="text-xs font-bold text-gray-800 dark:text-gray-200">Role</p>
-                  <p id="profile-role-text" class="text-sm font-medium text-gray-500 dark:text-gray-400">Administrator
-                  </p>
-                </div>
-              </div>
-
               <div class="flex items-start gap-4">
                 <div
                   class="mt-1 w-8 h-8 rounded-full bg-emerald-50 dark:bg-emerald-950/40 flex items-center justify-center text-[#10b981] shrink-0">
@@ -206,8 +193,7 @@
                 </div>
                 <div>
                   <p class="text-xs font-bold text-gray-800 dark:text-gray-200">Last Login</p>
-                  <p id="profile-last-login" class="text-sm font-medium text-gray-500 dark:text-gray-400">May 19, 2024
-                    &bull; 09:42 AM</p>
+                  <p id="profile-last-login" class="text-sm font-medium text-gray-500 dark:text-gray-400">Unavailable</p>
                 </div>
               </div>
             </div>
@@ -243,6 +229,13 @@
                   <polyline points="12 6 12 12 16 14" />
                 </svg>
                 Login Activity
+              </button>
+              <button type="button" id="tabBtnActivity" class="profile-nav-tab">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor"
+                  stroke-width="2" aria-hidden="true">
+                  <path d="M7 3h10v18H7zM10 8h4m-4 4h4m-4 4h4" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
+                Activity Logs
               </button>
             </div>
 
@@ -283,6 +276,21 @@
                     value="Philippines">
                 </div>
               </div>
+
+              <section id="workspace-access" hidden class="border-t border-gray-100 pt-4 dark:border-white/5">
+                <h4 data-workspace-name class="eco-primary-text text-base font-bold">Workspace</h4>
+                <form hidden class="mt-3">
+                  <label for="workspace-invite-email" class="text-sm font-semibold">Invite another administrator</label>
+                  <div class="mt-2 flex flex-wrap gap-2">
+                    <input id="workspace-invite-email" name="email" type="email" required maxlength="254" placeholder="name@example.com" class="flex-1 rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm dark:bg-slate-900">
+                    <button class="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white">Create invitation</button>
+                  </div>
+                </form>
+                <p role="status" class="mt-2 text-sm"></p>
+                <label hidden data-workspace-receipt class="text-sm">Invitation code
+                  <input readonly class="mt-1 w-full rounded-lg border border-gray-300 bg-white px-3 py-2 font-mono text-sm dark:bg-slate-900">
+                </label>
+              </section>
 
               <div class="flex items-center justify-end gap-3 pt-4 border-t border-gray-100 dark:border-white/5">
                 <button id="save-profile-btn"
@@ -412,6 +420,14 @@
                 </ul>
               </div>
             </div>
+
+            <div id="panelActivity" class="profile-tab-panel p-6 sm:p-8 hidden">
+              <h3 class="eco-primary-text text-lg font-bold text-[#18392B] dark:text-cyan-400">Activity Logs</h3>
+              <p class="text-xs text-gray-500 dark:text-gray-400">Review audit entries and find related notifications.</p>
+              <div data-activity-logs>
+                <a href="./activity-logs.html" class="mt-5 inline-block underline">Open the Activity Logs page</a>
+              </div>
+            </div>
           </div>
 
           <!-- Legacy modal container wrappers kept hidden for safe backwards compatibility -->
@@ -450,7 +466,9 @@
           </div>
 
           <script src="./js/global-notifications.js?v=2"></script>
-          <script src="./js/profile.js?v=75"></script>
+          <script src="./js/activity-logs.js?v=2"></script>
+          <script src="./js/profile.js?v=76"></script>
+          <script src="./js/workspace-access.js"></script>
           <script defer src="./js/profile-device-mode.js?v=2"></script>
           <button type="button" class="workspace-backdrop" id="profileModeBackdrop" aria-label="Close navigation"></button>
 </body>

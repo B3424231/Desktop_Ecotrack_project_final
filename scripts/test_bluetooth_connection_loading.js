@@ -27,6 +27,7 @@ async function fixture(theme = 'dark', width = 1460, reducedMotion = 'no-prefere
       connect: () => { f.gattCalls++; return f.gatt.promise.then(() => { device.gatt.connected = true; return { getPrimaryService: async () => service }; }); },
       disconnect() { this.connected = false; }
     } };
+    f.device = device;
     window.ecoDeviceDisplayName = () => 'AC device 4455';
     Object.defineProperty(navigator, 'bluetooth', { configurable: true, value: { requestDevice: () => {
       f.picker = deferred();
@@ -87,10 +88,35 @@ async function choose(page) {
     await page.waitForFunction(() => fixture.result?.status === 'success');
     assert.equal(await page.locator('.ecotrack-bluetooth-progress').count(), 0);
     assert.equal(await page.evaluate(() => fixture.responses.length), 1, 'Selection is forwarded once');
+    const beforeReuse=await page.evaluate(()=>fixture.gattCalls);
+    await page.evaluate(async()=>{fixture.reused=await EcoTrackHardwareCloud.connect();});
+    assert.equal(await page.evaluate(()=>fixture.gattCalls),beforeReuse);
+    assert.equal(await page.locator('.ecotrack-bluetooth-dialog').count(),0);
+    assert.equal(await page.evaluate(()=>fixture.responses.length),1);
     assert.deepEqual(errors, []);
     results.push({ theme, width, status: 'PASS', metrics });
     console.log(`PASS ${theme} ${width}: selection, modal, pending connection/read, Escape, success cleanup`);
     await page.close();
+  }
+  {
+    const {page,errors}=await fixture();await choose(page);
+    await page.evaluate(()=>{fixture.gatt.resolve();fixture.read.resolve();});
+    await page.waitForFunction(()=>fixture.result?.status==='success');
+    await page.evaluate(()=>{const original=navigator.bluetooth.requestDevice;fixture.discoveryCalls=0;navigator.bluetooth.requestDevice=(...args)=>{fixture.discoveryCalls++;return original(...args);};navigator.bluetooth.getDevices=async()=>[fixture.device,{name:'EcoTrack-esp32s3-aabbccddeeff'}];});
+    await page.addScriptTag({content:hardware});
+    await page.evaluate(()=>{fixture.savedResult=null;fixture.savedPending=EcoTrackHardwareCloud.connect().then(info=>fixture.savedResult=info);});
+    const saved=page.getByRole('dialog',{name:'Choose a saved EcoTrack device'});await saved.waitFor();
+    assert.equal(await page.evaluate(()=>fixture.discoveryCalls),0);
+    await saved.locator('.ecotrack-bluetooth-dialog__choice').first().click();
+    await page.waitForFunction(()=>fixture.savedResult?.device_id==='esp32s3-001122334455');
+    assert.equal(await page.evaluate(()=>fixture.discoveryCalls),0);
+    await page.evaluate(()=>{fixture.forced=EcoTrackHardwareCloud.connect(undefined,{forcePicker:true}).catch(error=>fixture.forcedError=error);});
+    const picker=page.getByRole('dialog',{name:'Select nearby EcoTrack device'});await picker.waitFor();
+    await picker.getByRole('button',{name:'Cancel',exact:true}).click();
+    await page.waitForFunction(()=>fixture.forcedError?.code==='BLE_DISCONNECTED');
+    assert.equal(await page.evaluate(()=>fixture.device.gatt.connected),true);
+    assert.equal(await page.evaluate(()=>fixture.discoveryCalls),1);assert.deepEqual(errors,[]);
+    results.push({savedDeviceSelection:true,status:'PASS'});console.log('PASS saved devices: immediate chooser, no radio scan, explicit rescan, cancellation preserves active GATT');await page.close();
   }
   for (const failure of ['gatt', 'read', 'cancel']) {
     const { page, errors } = await fixture();

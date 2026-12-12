@@ -4,7 +4,7 @@ const sb = window.supabaseClient || window.sb;
 // State - clean any legacy mock staff from localStorage on load
 function getCleanStaffList() {
   try {
-    const raw = localStorage.getItem('ecoTrack_staff');
+    const raw = (window.EcoTrackAccountStorage || localStorage).getItem('ecoTrack_staff');
     if (raw) {
       const list = JSON.parse(raw);
       if (Array.isArray(list)) {
@@ -15,7 +15,7 @@ function getCleanStaffList() {
           if (['Carlos Rivera', 'Maria Santos', 'Jose Reyes', 'Ana Cruz', 'Mark Villanueva'].includes(s.name)) return false;
           return true;
         }).map(({ password, password_hash, ...safe }) => safe);
-        localStorage.setItem('ecoTrack_staff', JSON.stringify(cleaned));
+        (window.EcoTrackAccountStorage || localStorage).setItem('ecoTrack_staff', JSON.stringify(cleaned));
         return cleaned;
       }
     }
@@ -27,7 +27,6 @@ let staffList = window.EcoDataBus?.getCached('staff:data') ?? getCleanStaffList(
 let currentPage = 1;
 let archivedCurrentPage = 1;
 const PAGE_SIZE = 20;
-let pendingDeleteId = null;
 let searchQuery = '';
 let statusFilter = 'all';
 const rememberedStaffView = window.EcoTrackPageState?.read() || {};
@@ -168,6 +167,7 @@ function applyStaffData(data, replaceOnlyId = null) {
       roomName: s.room_name || ((s.room_id === 'all_rooms' || s.floor_name === 'All Floors' || s.building_name === 'All Buildings') ? 'All Rooms' : 'Unassigned'),
       assignment: s.assignment || [s.building_name, s.floor_name, s.room_name].filter(Boolean).join(' • ') || 'Unassigned',
       status: status,
+      onboardingRequired: s.onboarding_required === true,
       isOnline: isOnline,
       isArchived: isArch,
       is_archived: isArch,
@@ -328,7 +328,7 @@ function populateLocationDropdowns() {
 }
 
 function saveStaff() {
-  localStorage.setItem('ecoTrack_staff', JSON.stringify(staffList.map(({ password, password_hash, ...safe }) => safe)));
+  (window.EcoTrackAccountStorage || localStorage).setItem('ecoTrack_staff', JSON.stringify(staffList.map(({ password, password_hash, ...safe }) => safe)));
   window.dispatchEvent(new Event('storage'));
 }
 
@@ -451,7 +451,9 @@ function renderTable() {
   } else {
     tbody.innerHTML = pageItems.map(staff => {
       const isOnline = staff.status === 'Online' || staff.status === 'Active';
-      const statusBadge = isOnline
+      const statusBadge = staff.onboardingRequired
+        ? '<span class="inline-flex rounded-full border border-amber-300 bg-amber-50 px-3 py-1 text-xs font-bold text-amber-800 dark:bg-amber-950 dark:text-amber-200">Activation pending</span>'
+        : isOnline
         ? `<span class="inline-flex items-center gap-1.5 px-3 py-1 bg-emerald-50 dark:bg-emerald-950/40 text-[#10b981] dark:text-[#34d399] text-xs font-bold rounded-full border border-emerald-300 dark:border-emerald-700/50 shadow-sm">
             <span class="w-2 h-2 rounded-full bg-[#10b981] animate-pulse"></span>
             Online
@@ -601,7 +603,7 @@ const DEFAULT_STAFF_ROLES = [
 
 function getStaffRoles() {
   try {
-    const stored = localStorage.getItem('ecoTrack_staff_roles');
+    const stored = (window.EcoTrackAccountStorage || localStorage).getItem('ecoTrack_staff_roles');
     if (stored) {
       const parsed = JSON.parse(stored);
       if (Array.isArray(parsed) && parsed.length > 0) return parsed;
@@ -612,7 +614,7 @@ function getStaffRoles() {
 
 function saveStaffRoles(roles) {
   try {
-    localStorage.setItem('ecoTrack_staff_roles', JSON.stringify(roles));
+    (window.EcoTrackAccountStorage || localStorage).setItem('ecoTrack_staff_roles', JSON.stringify(roles));
   } catch (_) {}
 }
 
@@ -1328,6 +1330,10 @@ function openStaffSuccessModal(staff) {
   const phoneEl = document.getElementById('successStaffPhone');
   const idEl = document.getElementById('successStaffId');
   const timeEl = document.getElementById('successStaffTime');
+  const emailStatus = document.getElementById('successStaffEmailStatus');
+  if (emailStatus) emailStatus.textContent = staff.emailSent
+    ? 'A temporary password was sent. The technician must activate their account in the mobile app.'
+    : 'Activation is pending. The technician can request a temporary password from the mobile sign-in screen.';
 
   if (staff.avatar && avatarImgEl) {
     avatarImgEl.src = staff.avatar;
@@ -1393,8 +1399,6 @@ async function addStaff() {
   const name = document.getElementById('staffName').value.trim();
   const email = document.getElementById('staffEmail').value.trim();
   const phone = document.getElementById('staffPhone').value.trim();
-  const password = document.getElementById('staffPassword').value;
-  const confirmPassword = document.getElementById('staffPasswordConfirm').value;
 
   if (!name) {
     showStaffInputError('staffName', 'Please enter the staff\'s full name.');
@@ -1402,18 +1406,6 @@ async function addStaff() {
   }
   if (!email || !email.includes('@')) {
     showStaffInputError('staffEmail', 'Please enter a valid email address.');
-    return;
-  }
-  if (!password) {
-    showStaffInputError('staffPassword', 'Please enter an account password.');
-    return;
-  }
-  if (password.length < 8) {
-    showStaffInputError('staffPassword', 'Password must be at least 8 characters long.');
-    return;
-  }
-  if (password !== confirmPassword) {
-    showStaffInputError('staffPasswordConfirm', 'Passwords do not match. Please re-check.');
     return;
   }
 
@@ -1474,7 +1466,6 @@ async function addStaff() {
 
   // Sync to Supabase staff table via Electron IPC or client
   const fullPayload = {
-    password,
     name: newStaff.name,
     email: newStaff.email,
     phone: newStaff.phone,
@@ -1483,9 +1474,7 @@ async function addStaff() {
     floor_name: newStaff.floorName,
     room_name: newStaff.roomName,
     room_id: newStaff.roomId === 'all_rooms' ? null : newStaff.roomId,
-    assignment: newStaff.assignment,
-    status: newStaff.status,
-    last_active: newStaff.lastActive
+    assignment: newStaff.assignment
   };
 
   const signature = JSON.stringify(fullPayload);
@@ -1494,19 +1483,25 @@ async function addStaff() {
   try {
     await window.ecotrackAuthReady;
     let profile;
+    let emailSent;
     if (window.electron?.invoke) {
       const result = await window.electron.invoke('staff-create', { ...fullPayload, operationId });
       if (!result.success) throw new Error(result.error);
       profile = result.data;
+      emailSent = result.emailSent;
     } else {
       if (!sb) throw new Error('Database connection is unavailable.');
       const { data, error } = await sb.functions.invoke('provision-staff', { body: { profile: fullPayload, operationId } });
       if (error || !data?.profile) throw new Error(await window.EcoTrackProvisioningErrors.readProvisioningError(error, data));
       profile = data.profile;
+      emailSent = data.emailSent;
     }
+    if (profile?.onboarding_required !== true) throw new Error('Pending activation could not be confirmed. Refresh the staff list before retrying.');
     pendingStaffRegistration = null;
     newStaff.id = profile.id;
     newStaff.status = 'Offline';
+    newStaff.onboardingRequired = true;
+    newStaff.emailSent = emailSent === true;
   } catch (error) {
     if (window.EcoToast) window.EcoToast.error(error.message || 'Staff registration failed.');
     else alert(error.message || 'Staff registration failed.');
@@ -1522,7 +1517,7 @@ async function addStaff() {
   renderTable();
 
   if (window.EcoToast) {
-    window.EcoToast.success(`Staff member "${newStaff.name}" registered successfully!`);
+    window.EcoToast.success(`Staff member "${newStaff.name}" is awaiting activation.`);
   }
 
   // Trigger modern premium success modal

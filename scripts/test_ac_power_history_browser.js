@@ -32,15 +32,57 @@ async function main(){
    window.electron={env:{BACKEND_URL:api},invoke:async channel=>channel==='scheduler-fetch-data'?metadata:{success:false},on(){}};
   },{api,source,metadata,now});
   const page=await ctx.newPage();page.on('pageerror',error=>errors.push(source+': '+error.message));
-  await page.goto(site+(source==='controller'?'/dashboard.html':'/analytics.html'),{waitUntil:'domcontentloaded'});
+  await page.goto(site+'/dashboard.html',{waitUntil:'domcontentloaded'});
+  assert.equal(await page.getByRole('button',{name:'View power history'}).count(),0);
+  assert.equal(await page.locator('[src*="ac-power-history"],[href*="ac-power-history"]').count(),0);
+  // Exercise the standalone history component through its public API in this fixture.
+  await page.addStyleTag({url:site+'/css/ac-power-history.css'});
+  await page.addScriptTag({url:site+'/js/ac-power-history.js'});
+  await page.evaluate(()=>{
+   const button=document.createElement('button');button.id='historyFixtureButton';button.textContent='Open test dialog';
+   document.querySelector('main').prepend(button);
+   button.onclick=()=>EcoTrackPowerHistory.openModal(button,{getNodeFilter:()=>document.getElementById('sensorSelect')?.value || ''});
+  });
   if(source!=='controller'){
-   await page.waitForFunction(()=>document.getElementById('sensorConnection')?.textContent.startsWith('Local backend connected'));assert(await page.locator('#sensorSnapshots').isVisible());
-   assert.equal(await page.locator('#analyticsPowerHistory').count(),0,'History is no longer embedded in the Analytics page');assert.equal(await page.locator('#acPowerHistoryDialog').count(),0);
-   assert.equal(await page.locator('#openAcPowerHistoryBtn').getAttribute('data-power-history-source'),'monitoring');
-   await page.screenshot({path:path.join(out,source+'-analytics-header.png')});
+   await page.evaluate(sensors=>{
+    const launch=document.getElementById('historyFixtureButton');
+    launch.dataset.powerHistorySource='monitoring';
+    const select=document.createElement('select');select.id='sensorSelect';
+    select.add(new Option('All controllers',''));
+    sensors.forEach(sensor=>select.add(new Option(sensor.name,sensor.id)));
+    launch.after(select);
+   },sensors);
   }
-  const header=await page.locator('#openAcPowerHistoryBtn').evaluate(button=>{const box=button.getBoundingClientRect(),head=button.closest('header').getBoundingClientRect();return {right:head.right-box.right,inside:box.top>=head.top&&box.bottom<=head.bottom};});assert(header.inside);assert(header.right<(source==='controller'?40:100));
-  await page.locator('#openAcPowerHistoryBtn').click();await page.locator('#acPowerHistoryDialog[open]').waitFor();
+  if(source==='controller'){
+   const history=page.locator('details').filter({has:page.getByText('Command history',{exact:true})});
+   const health=page.locator('.glass-panel').filter({has:page.getByRole('heading',{name:'AC controller health'})});
+   const closed=await history.boundingBox(), card=await health.boundingBox();
+   assert(closed.height<80 && Math.abs(card.y-closed.y)<1 && card.x>=closed.x+closed.width);
+   assert(Math.abs(card.width-closed.width)<1);
+   assert(await health.getByRole('link',{name:'Manage controllers'}).isVisible());
+   await page.setViewportSize({width:1460,height:600});
+   await page.emulateMedia({reducedMotion:'reduce'});
+   const before=await history.evaluate(el=>{
+    const view=el.closest('.overflow-y-auto');
+    view.scrollTop+=el.getBoundingClientRect().top-view.getBoundingClientRect().bottom+65;
+    return view.scrollTop;
+   });
+   await history.locator('summary').focus();await history.locator('summary').press('Enter');
+   await page.waitForFunction(before=>{
+    const el=document.getElementById('commandHistory'),view=el.closest('.overflow-y-auto');
+    const panel=el.getBoundingClientRect(),viewport=view.getBoundingClientRect();
+    return el.open && view.scrollTop>before && panel.top>=viewport.top-1 && panel.bottom<=viewport.bottom+1;
+   },before);
+   assert((await history.boundingBox()).height>closed.height);
+   assert(await history.locator('summary').evaluate(el=>el===document.activeElement));
+   checks.push('Expanding Command history with the keyboard scrolls the panel into view');
+   await history.locator('summary').click();
+   await page.setViewportSize({width:390,height:800});
+   const mobileHistory=await history.boundingBox(),mobileHealth=await health.boundingBox();
+   assert(mobileHealth.y>=mobileHistory.y+mobileHistory.height && Math.abs(mobileHealth.x-mobileHistory.x)<1);
+   await page.setViewportSize({width:1460,height:1000});
+  }
+  await page.locator('#historyFixtureButton').click();await page.locator('#acPowerHistoryDialog[open]').waitFor();
   const panelId=source==='controller'?'controllerPowerHistory':'monitoringPowerHistory',panel=page.locator('#'+panelId);
   await panel.locator('[data-aph="date"]').fill(date);await panel.locator('[data-aph="date"]').dispatchEvent('change');
   await page.waitForFunction(id=>document.getElementById(id)?.getAttribute('aria-busy')==='false'&&document.getElementById(id).textContent.includes('2h 1m'),panelId);
@@ -58,13 +100,13 @@ async function main(){
   assert.equal(await panel.locator('.aph-summary strong').last().innerText(),source==='controller'?'10m':'Unavailable');
   checks.push(source+': per-AC selection keeps controller feedback separate; missing monitoring power remains unavailable');
   if(source==='controller'){
-   await page.keyboard.press('Escape');assert.equal(await page.locator('#acPowerHistoryDialog').count(),0);assert(await page.locator('#openAcPowerHistoryBtn').evaluate(element=>document.activeElement===element));
-   await page.locator('#openAcPowerHistoryBtn').click();await page.locator('#acPowerHistoryDialog footer button').click();assert.equal(await page.locator('#acPowerHistoryDialog').count(),0);
+   await page.keyboard.press('Escape');assert.equal(await page.locator('#acPowerHistoryDialog').count(),0);assert(await page.locator('#historyFixtureButton').evaluate(element=>document.activeElement===element));
+   await page.locator('#historyFixtureButton').click();await page.locator('#acPowerHistoryDialog footer button').click();assert.equal(await page.locator('#acPowerHistoryDialog').count(),0);
    let release,intercepted=false;const gate=new Promise(resolve=>release=resolve);
    const hold=async route=>{intercepted=true;await gate;await route.continue().catch(()=>{});};
-   await page.route(api+'/api/telemetry?**',hold);await page.locator('#openAcPowerHistoryBtn').click();await until(()=>intercepted);
+   await page.route(api+'/api/telemetry?**',hold);await page.locator('#historyFixtureButton').click();await until(()=>intercepted);
    await page.keyboard.press('Escape');assert.equal(await page.locator('#acPowerHistoryDialog').count(),0);release();await page.unroute(api+'/api/telemetry?**',hold);
-   checks.push('Controller: right header button, centered modal, Escape/Close restore focus');
+   checks.push('Controller: centered power-history dialog, Escape/Close restore focus to the caller');
   }else{
    await panel.locator('[data-aph="previous"]').click();await page.waitForFunction(id=>document.getElementById(id)?.getAttribute('aria-busy')==='false',panelId);assert.equal(await panel.locator('[data-aph="date"]').inputValue(),'2026-10-18');assert.equal(await panel.locator('.aph-summary strong').last().innerText(),'Unavailable');
    await panel.locator('[data-select-id^="aph-unit-"]').click();await page.getByRole('option',{name:'Matrix',exact:true}).click();await page.waitForFunction(id=>document.getElementById(id)?.getAttribute('aria-busy')==='false',panelId);
@@ -72,15 +114,20 @@ async function main(){
    await page.route(api+'/api/monitoring/telemetry?**',incomplete);await panel.locator('[data-aph="date"]').fill(date);await panel.locator('[data-aph="date"]').dispatchEvent('change');await panel.getByText('History changed while loading. Refresh to read a complete day.',{exact:true}).waitFor();assert.equal(await panel.locator('.aph-summary').count(),0);await page.unroute(api+'/api/monitoring/telemetry?**',incomplete);
    await page.route(api+'/api/monitoring/telemetry?**',route=>route.fulfill({status:503,json:{error:'Fixture backend unavailable'}}));await panel.locator('[data-aph="refresh"]').click();await panel.getByText('Fixture backend unavailable',{exact:true}).waitFor();assert.equal(await panel.locator('.aph-summary').count(),0);
    checks.push(source+': date navigation, incomplete pagination and backend failure clear stale historical totals');
-   await page.keyboard.press('Escape');assert.equal(await page.locator('#acPowerHistoryDialog').count(),0);assert(await page.locator('#openAcPowerHistoryBtn').evaluate(element=>document.activeElement===element));
-   await page.locator('#openAcPowerHistoryBtn').click();await page.locator('#acPowerHistoryDialog footer button').click();assert.equal(await page.locator('#acPowerHistoryDialog').count(),0);
-   // Reopening follows the Analytics sensor filter and retains the monitoring source in Both mode.
+   await page.keyboard.press('Escape');assert.equal(await page.locator('#acPowerHistoryDialog').count(),0);assert(await page.locator('#historyFixtureButton').evaluate(element=>document.activeElement===element));
+   await page.locator('#historyFixtureButton').click();await page.locator('#acPowerHistoryDialog footer button').click();assert.equal(await page.locator('#acPowerHistoryDialog').count(),0);
+   // Reopening follows the caller filter and retains the monitoring source in Both mode.
    await page.unroute(api+'/api/monitoring/telemetry?**');
-   await page.locator('#sensorSelect').selectOption(sensors[1].id,{force:true});await page.waitForFunction(()=>!document.getElementById('sensorRefresh').disabled);
-   await page.locator('#openAcPowerHistoryBtn').click();await page.waitForFunction(()=>document.getElementById('monitoringPowerHistory')?.getAttribute('aria-busy')==='false');
+   await page.locator('#sensorSelect').selectOption(sensors[1].id,{force:true});
+   await page.locator('#historyFixtureButton').click();await page.waitForFunction(()=>document.getElementById('monitoringPowerHistory')?.getAttribute('aria-busy')==='false');
    assert.equal(await page.locator('#monitoringPowerHistory [data-aph="unit"] option').count(),1);assert.equal(await page.locator('#monitoringPowerHistory [data-aph="unit"] option').innerText(),'Second AC');
-   await page.locator('#acPowerHistoryDialog .aph-modal-heading button').click();assert(await page.locator('#openAcPowerHistoryBtn').evaluate(element=>document.activeElement===element));
-   checks.push(source+': right-side header launch, centered modal, Close/Escape/focus restoration and Analytics filter binding');
+   await page.locator('#acPowerHistoryDialog .aph-modal-heading button').click();assert(await page.locator('#historyFixtureButton').evaluate(element=>document.activeElement===element));
+   checks.push(source+': panel launch, centered modal, Close/Escape/focus restoration and caller filter binding');
+  }
+  if(source==='controller'){
+   await page.getByRole('link',{name:'Manage controllers'}).click();
+   await page.waitForURL('**/nodes.html');
+   checks.push('Overview opens the AC controller directory and omits the power-history action');
   }
   await ctx.close();
  }

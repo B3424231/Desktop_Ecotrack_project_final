@@ -1,21 +1,7 @@
 // ===== RULES ENGINE LOGIC =====
 
-// Auto-purge stale violation history on initialization (requested reset)
-try {
-  if (!localStorage.getItem('ecoTrack_violationHistoryCleaned_v1')) {
-    if (typeof clearStoredViolationAuditHistory === 'function') {
-      clearStoredViolationAuditHistory();
-    } else {
-      localStorage.removeItem('ecoTrack_violation_audit_history');
-      localStorage.removeItem('ecoTrack_violationAuditHistory');
-    }
-    localStorage.setItem('ecoTrack_violationHistoryCleaned_v1', 'true');
-  }
-} catch (_) {}
-
 // Initialize Database Clients
 let sb = window.supabaseClient || window.sb;
-const pb = window.pb || (typeof PocketBase === 'function' ? new PocketBase() : null);
 
 let rules = [];
 let editingRuleId = null;
@@ -40,17 +26,18 @@ let currentFilter = 'all';
 let pendingDeleteRuleId = null;
 let pendingDeleteAllRules = false;
 let autoEvalTimerId = null;
-let ruleComplianceChart = null;
-const triggeredNotificationKeys = new Set();
-let currentRankingsData = { rooms: [], floors: [], buildings: [] };
-let currentRankingTab = 'rooms';
+let historyTrendChart = null;
+let alertLocationDirectory = [];
+const alertLocationLevels = [
+  {select:'alertBuilding', name:'buildingName', key:'buildingKey', all:'All buildings'},
+  {select:'alertFloor', name:'floorName', key:'floorKey', all:'All floors'},
+  {select:'alertRoom', name:'roomName', key:'roomKey', all:'All rooms'}
+];
 let currentViolationHistory = [];
 let violationHistoryCurrentPage = 1;
 const violationHistoryPageSize = 20;
 let rulesCurrentPage = 1;
 const RULES_PAGE_SIZE = 20;
-let currentRankingPage = 1;
-const RANKING_PAGE_SIZE = 20;
 let violationHistorySearchQuery = '';
 let violationHistorySeverityFilter = 'all';
 let rulesPageHasContent = false;
@@ -63,15 +50,12 @@ function showRulesInitialLoading() {
   loading.classList.remove('hidden');
   loading.setAttribute('aria-busy', 'true');
   const content = document.getElementById('ruleBenchmarkingSection');
-  content?.classList.add('hidden');
   content?.setAttribute('aria-busy', 'true');
   // Match the shared loading deadline, including the first location request.
   rulesInitialLoadingTimer = setTimeout(() => showRulesInitialLoadError(
     new Error('Rules are taking too long to load. Check your connection and retry.')), 20000);
-  skeletons.renderStatsSkeleton('rulesLoadingStats', { count: 4 });
-  skeletons.renderChartSkeleton('rulesLoadingChart', { height: 260 });
-  skeletons.renderTableSkeleton('rulesLoadingRankings', { rows: 5, cols: 6 });
-  skeletons.renderTableSkeleton('rulesLoadingHistory', { rows: 5, cols: 10 });
+  skeletons.renderTableSkeleton('violationHistoryTableBody', { rows: 5, cols: 10,
+    colWidths: ['w-5','w-24','w-20','w-14','w-16','w-20','w-20','w-12','w-14','w-10'] });
   skeletons.renderTableSkeleton('rulesTableBody', { rows: 5, cols: 11 });
 }
 
@@ -86,7 +70,6 @@ function finishRulesInitialLoading() {
     loading.replaceChildren();
   }
   const content = document.getElementById('ruleBenchmarkingSection');
-  content?.classList.remove('hidden');
   content?.setAttribute('aria-busy', 'false');
 }
 
@@ -94,7 +77,10 @@ function showRulesInitialLoadError(error) {
   if (rulesPageHasContent) return;
   clearTimeout(rulesInitialLoadingTimer);
   rulesInitialLoadingTimer = null;
-  window.EcoTrackSkeletons?.renderLoadingError('rulesLoadingState', error);
+  document.getElementById('rulesLoadingState')?.classList.add('hidden');
+  document.getElementById('ruleBenchmarkingSection')?.setAttribute('aria-busy', 'false');
+  document.getElementById('violationHistoryPageInfo').textContent = 'Alert history unavailable';
+  window.EcoTrackSkeletons?.renderLoadingError('violationHistoryTableBody', error);
   window.EcoTrackSkeletons?.renderLoadingError('rulesTableBody', error);
 }
 
@@ -122,18 +108,6 @@ document.addEventListener('click', (event) => {
   ], { duration: 280, easing: 'cubic-bezier(0.2, 0.7, 0.3, 1)' });
   animation.id = 'rule-action-bounce';
 }, true);
-
-function formatTime12h(timeStr) {
-  if (!timeStr) return '';
-  const parts = timeStr.split(':');
-  if (parts.length < 2) return timeStr;
-  let hour = parseInt(parts[0], 10);
-  const minute = parts[1];
-  const ampm = hour >= 12 ? 'PM' : 'AM';
-  hour = hour % 12;
-  hour = hour ? hour : 12;
-  return `${String(hour).padStart(2, '0')}:${minute} ${ampm}`;
-}
 
 async function initializeRulesPage() {
   if (!sb) sb = window.supabaseClient || window.sb;
@@ -262,32 +236,7 @@ async function initializeRulesPage() {
     }
   });
 
-  // Setup Violation Rankings Tab Switcher (Rooms, Floors, Buildings)
-  const tabRooms = document.getElementById('tabRankingRooms');
-  const tabFloors = document.getElementById('tabRankingFloors');
-  const tabBuildings = document.getElementById('tabRankingBuildings');
-
-  if (tabRooms) {
-    tabRooms.addEventListener('click', () => {
-      currentRankingTab = 'rooms';
-      currentRankingPage = 1;
-      renderViolationRankings();
-    });
-  }
-  if (tabFloors) {
-    tabFloors.addEventListener('click', () => {
-      currentRankingTab = 'floors';
-      currentRankingPage = 1;
-      renderViolationRankings();
-    });
-  }
-  if (tabBuildings) {
-    tabBuildings.addEventListener('click', () => {
-      currentRankingTab = 'buildings';
-      currentRankingPage = 1;
-      renderViolationRankings();
-    });
-  }
+  document.getElementById('newRoomRule')?.addEventListener('click', openRuleModal);
 
   // Setup Violation History Search & Filter
   const vSearch = document.getElementById('violationHistorySearch');
@@ -307,6 +256,20 @@ async function initializeRulesPage() {
       renderViolationHistoryTable();
     });
   }
+
+  alertLocationLevels.forEach((level, index) => {
+    document.getElementById(level.select)?.addEventListener('change', () => {
+      for (const child of alertLocationLevels.slice(index + 1)) {
+        const select = document.getElementById(child.select);
+        if (select.value) {
+          select.value = '';
+          select.dispatchEvent(new Event('input', {bubbles:true}));
+        }
+      }
+      violationHistoryCurrentPage = 1;
+      renderViolationHistoryTable();
+    });
+  });
 
   // Setup Violation History Pagination Buttons
   const vPrevBtn = document.getElementById('violationPrevPageBtn');
@@ -481,68 +444,6 @@ async function initializeRulesPage() {
 async function syncTriggeredNotifications() {
   if (typeof startGlobalRuleChecker === 'function') {
     await startGlobalRuleChecker();
-  }
-}
-
-function sendBrowserNotification(type, message, roomName, roomId, notifId) {
-  const title = `${type === 'temperature' ? '🌡️' : '🔋'} ${type.charAt(0).toUpperCase() + type.slice(1)} Rule Alert`;
-  const cleanMsg = (message || '').replace(/^[⏰🌙⚠️🌡️🔋📅\s]+/, '').trim();
-  const options = {
-    body: `${cleanMsg}\n${roomName}`,
-    icon: 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="%2310b981" stroke-width="2"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>'
-  };
-
-  const createNotification = () => {
-    const n = new Notification(title, options);
-    n.onclick = function() {
-      if (typeof window.navigateToNotification === 'function') {
-        window.navigateToNotification({
-          id: notifId,
-          room_id: roomId,
-          message: message
-        });
-      } else {
-        try {
-          if (window.electron && typeof window.electron.send === 'function') {
-            window.electron.send('focus-window');
-          }
-        } catch (_) {}
-        try { window.focus(); } catch (_) {}
-
-        const navPayload = {
-          room: roomId,
-          notif: notifId,
-          highlight: notifId,
-          message: message,
-          timestamp: Date.now()
-        };
-        try { sessionStorage.setItem('pendingNav', JSON.stringify(navPayload)); } catch (_) {}
-        try { localStorage.setItem('ecoTrack_pendingNotificationNav', JSON.stringify(navPayload)); } catch (_) {}
-
-        if (window.location.pathname.toLowerCase().endsWith('notification.html') && typeof window.focusAndOpenNotification === 'function') {
-          window.focusAndOpenNotification(notifId, navPayload);
-        } else {
-          let destUrl = 'Notification.html';
-          const qParams = [];
-          if (roomId) qParams.push(`room=${encodeURIComponent(roomId)}`);
-          if (notifId) qParams.push(`notif=${encodeURIComponent(notifId)}`);
-          if (qParams.length) destUrl += `?${qParams.join('&')}`;
-          window.location.href = destUrl;
-        }
-      }
-    };
-  };
-
-  if (typeof Notification !== 'undefined') {
-    if (Notification.permission === 'granted') {
-      createNotification();
-    } else if (Notification.permission !== 'denied') {
-      Notification.requestPermission().then(permission => {
-        if (permission === 'granted') {
-          createNotification();
-        }
-      });
-    }
   }
 }
 
@@ -752,6 +653,7 @@ function onRuleTypeChange(e) {
   document.getElementById('roomNodesSelection').classList.toggle('hidden', type !== 'temperature');
   document.getElementById('nodeSelection').classList.toggle('hidden', type !== 'battery');
   document.getElementById('durationSection').classList.toggle('hidden', type !== 'temperature');
+  document.getElementById('temperatureSourceSection').classList.toggle('hidden', type !== 'temperature');
   
   // Update condition options
   const conditionSelect = document.getElementById('ruleCondition');
@@ -944,7 +846,8 @@ function openRuleModal() {
   document.getElementById('roomNodesSelection').classList.add('hidden');
   document.getElementById('nodeSelection').classList.add('hidden');
   document.getElementById('durationSection').classList.add('hidden');
-  
+  document.getElementById('temperatureSourceSection').classList.add('hidden');
+
   document.getElementById('ruleModal').style.display = 'flex';
 }
 
@@ -972,6 +875,7 @@ function closeRuleModal() {
 async function saveRule() {
   if (ruleSavePending) return;
   const type = document.getElementById('ruleType').value;
+  const temperatureSource = type === 'temperature' ? 'ir_setpoint' : 'measured';
   const condition = document.getElementById('ruleCondition').value;
   const value = parseFloat(document.getElementById('ruleValue').value);
   const unit = document.getElementById('ruleUnit').value;
@@ -1037,6 +941,7 @@ async function saveRule() {
   const ruleData = {
     id: currentEditingId || ('rul_' + Date.now()),
     type,
+    temperature_source: temperatureSource,
     condition,
     value,
     unit,
@@ -1066,6 +971,9 @@ async function saveRule() {
       end_time: ruleData.endTime,
       room_id: ruleData.room || null
     };
+    if (ruleData.type === 'temperature') {
+      dbData.temperature_source = ruleData.temperature_source;
+    }
     delete dbData.startDate;
     delete dbData.startTime;
     delete dbData.endDate;
@@ -1514,8 +1422,8 @@ async function executeClearViolationHistory() {
       clearStoredViolationAuditHistory();
     } else {
       try {
-        localStorage.removeItem('ecoTrack_violation_audit_history');
-        localStorage.removeItem('ecoTrack_violationAuditHistory');
+        (window.EcoTrackAccountStorage || localStorage).removeItem('ecoTrack_violation_audit_history');
+        (window.EcoTrackAccountStorage || localStorage).removeItem('ecoTrack_violationAuditHistory');
       } catch (_) {}
     }
 
@@ -1534,7 +1442,7 @@ async function executeClearViolationHistory() {
 
     // 3. Mark cleaned flag
     try {
-      localStorage.setItem('ecoTrack_violationHistoryCleaned_v1', 'true');
+      (window.EcoTrackAccountStorage || localStorage).setItem('ecoTrack_violationHistoryCleaned_v1', 'true');
     } catch (_) {}
 
     // 4. Delete violation notifications from Supabase if any exist
@@ -1572,20 +1480,8 @@ async function executeClearViolationHistory() {
 
     // 5. Clear in-memory violation collections
     currentViolationHistory = [];
-    currentRankingsData = { rooms: [], floors: [], buildings: [] };
-
-    // 6. Re-render table and rankings
     violationHistoryCurrentPage = 1;
     renderViolationHistoryTable();
-    renderViolationRankings();
-
-    // 7. Update summary cards (Total Violations, Non-Compliant Rooms, Violating AC Controls)
-    const avgEl = document.getElementById('totalViolations');
-    const nonCompliantEl = document.getElementById('nonCompliantRooms');
-    const violatingEl = document.getElementById('violatingNodes');
-    if (avgEl) avgEl.textContent = '0';
-    if (nonCompliantEl) nonCompliantEl.textContent = '0';
-    if (violatingEl) violatingEl.textContent = '0';
 
     // 8. Re-evaluate chart & benchmarking
     await initRuleComplianceBenchmarking();
@@ -1617,12 +1513,12 @@ async function deleteSingleViolationRecord(eventId) {
     removeViolationFromAuditHistory(item.id);
   } else {
     try {
-      const raw = localStorage.getItem('ecoTrack_violation_audit_history') || localStorage.getItem('ecoTrack_violationAuditHistory');
+      const raw = (window.EcoTrackAccountStorage || localStorage).getItem('ecoTrack_violation_audit_history') || (window.EcoTrackAccountStorage || localStorage).getItem('ecoTrack_violationAuditHistory');
       if (raw) {
         const hist = JSON.parse(raw);
         const filtered = hist.filter(h => String(h.id) !== String(rawId) && String(h.id) !== String(item.id));
-        localStorage.setItem('ecoTrack_violation_audit_history', JSON.stringify(filtered));
-        localStorage.setItem('ecoTrack_violationAuditHistory', JSON.stringify(filtered));
+        (window.EcoTrackAccountStorage || localStorage).setItem('ecoTrack_violation_audit_history', JSON.stringify(filtered));
+        (window.EcoTrackAccountStorage || localStorage).setItem('ecoTrack_violationAuditHistory', JSON.stringify(filtered));
       }
     } catch (_) {}
   }
@@ -1746,8 +1642,9 @@ function displayRules() {
   const pagesContainer = document.getElementById('rulesPaginationPages');
 
   if (pageInfo) {
+    pageInfo.parentElement.style.display = totalPages > 1 ? '' : 'none';
     pageInfo.textContent = totalRules === 0
-      ? 'Showing 0 to 0 of 0 rules'
+      ? 'No rules'
       : `Showing ${startIndex + 1} to ${endIndex} of ${totalRules} rules (Page ${rulesCurrentPage} of ${totalPages})`;
   }
   if (prevBtn) prevBtn.disabled = rulesCurrentPage <= 1;
@@ -1825,7 +1722,7 @@ function displayRules() {
     const row = document.createElement('tr');
     row.className = 'rule-table-row text-sm';
     
-    const typeLabel = rule.type === 'temperature' ? 'Temperature' : 'Battery';
+    const typeLabel = rule.type === 'temperature' ? (rule.temperature_source === 'ir_setpoint' ? 'IR Setpoint' : 'Temperature') : 'Battery';
     let roomLabel = '';
     let nodeLabel = '';
     
@@ -1913,7 +1810,7 @@ function displayRules() {
           </div>
           <div>
             <div class="font-bold text-[#18392B] dark:text-white text-sm">${typeLabel}</div>
-            <div class="rule-type-caption">${rule.type === 'temperature' ? 'Threshold alert' : 'Battery alert (Notification only)'}</div>
+            <div class="rule-type-caption">${rule.type === 'temperature' ? (rule.temperature_source === 'ir_setpoint' ? 'AC target setting' : 'Physical sensor') : 'Battery alert (Notification only)'}</div>
           </div>
         </div>
       </td>
@@ -2021,15 +1918,6 @@ function displayRules() {
   });
 }
 
-function getDefaultMessage(type, condition, value) {
-  if (type === 'temperature') {
-    return `Alert: Temperature ${condition} ${value}°C for {duration} minutes in {room}`;
-  } else if (type === 'battery') {
-    return `Alert: Battery level ${condition} ${value}% for {node}`;
-  }
-  return 'Notification triggered';
-}
-
 function showNotification(message, duration = 3000) {
   const notification = document.createElement('div');
   notification.style.cssText = `
@@ -2063,12 +1951,10 @@ window.closeActiveRulesModal = closeActiveRulesModal;
 
 // ===== RULE COMPLIANCE BENCHMARKING ENGINE =====
 async function initRuleComplianceBenchmarking(readyData = null) {
-  const ctx = document.getElementById('ruleComplianceChart');
-  if (!ctx) return;
+  if (!document.getElementById('violationHistoryTableBody')) return;
 
   let roomsList = [];
   let rulesList = [];
-  let telemetryItems = readyData?.telemetryItems || [];
 
   try {
     let roomsResult = [];
@@ -2076,10 +1962,9 @@ async function initRuleComplianceBenchmarking(readyData = null) {
     let nodesResult = [];
     let floorsResult = [];
     let buildingsResult = [];
-    let ruleNodesResult = [];
     let notificationsResult = [];
 
-    if (readyData) ({roomsResult, rulesResult, nodesResult, floorsResult, buildingsResult, ruleNodesResult, notificationsResult} = readyData);
+    if (readyData) ({roomsResult, rulesResult, nodesResult, floorsResult, buildingsResult, notificationsResult} = readyData);
     let ipcRulesLoaded = Boolean(readyData);
     if (!readyData && window.electron && typeof window.electron.invoke === 'function') {
       try {
@@ -2087,13 +1972,12 @@ async function initRuleComplianceBenchmarking(readyData = null) {
           window.electron.invoke('rules-fetch-data'),
           window.electron.invoke('notifications-fetch-all')
         ]);
-        if (rData && rData.success) {
+        if (rData?.success && notifRes?.success) {
           rulesResult = rData.rules || [];
           roomsResult = rData.rooms || [];
           nodesResult = rData.nodes || [];
           floorsResult = rData.floors || [];
           buildingsResult = rData.buildings || [];
-          ruleNodesResult = rData.ruleNodes || [];
           ipcRulesLoaded = true;
         }
         if (notifRes && notifRes.success) {
@@ -2113,16 +1997,20 @@ async function initRuleComplianceBenchmarking(readyData = null) {
         sb.from('buildings').select('*'),
         sb.from('notifications').select('*').order('created', { ascending: false })
       ]);
+      const failed = [rRes,rulRes,nRes,fRes,bRes,notifRes].find(result => result?.error);
+      if (failed) throw new Error(failed.error.message || 'Could not load alert history.');
       roomsResult = rRes.data || [];
       rulesResult = rulRes.data || [];
       nodesResult = nRes.data || [];
       floorsResult = fRes.data || [];
       buildingsResult = bRes.data || [];
       notificationsResult = notifRes?.data || [];
+    } else if (!ipcRulesLoaded) {
+      throw new Error('Room rules and alert history are unavailable.');
     }
 
-    roomsList = (roomsResult && roomsResult.length > 0) ? roomsResult : Object.values(rooms);
-    rulesList = (rulesResult && rulesResult.length > 0) ? rulesResult : (rules || []);
+    roomsList = roomsResult || [];
+    rulesList = rulesResult || [];
     const allNodes = (nodesResult && nodesResult.length > 0) ? nodesResult : [];
     const rawNotifs = (notificationsResult || []).filter(notif => notif.type !== 'controller_installation');
     let notificationsList = rawNotifs.map(notif => {
@@ -2145,11 +2033,12 @@ async function initRuleComplianceBenchmarking(readyData = null) {
       auditViolations = getAuditFn();
     } else {
       try {
-        auditViolations = JSON.parse(localStorage.getItem('ecoTrack_violation_audit_history') || localStorage.getItem('ecoTrack_violationAuditHistory') || '[]');
+        auditViolations = JSON.parse((window.EcoTrackAccountStorage || localStorage).getItem('ecoTrack_violation_audit_history') || (window.EcoTrackAccountStorage || localStorage).getItem('ecoTrack_violationAuditHistory') || '[]');
       } catch (_) {}
     }
     if (Array.isArray(auditViolations)) {
       auditViolations.forEach(av => {
+        if (String(av.id || '').startsWith('active-')) return; // Legacy synthetic snapshot, outside recorded alert history.
         const exists = notificationsList.some(n =>
           (n.id && av.id && String(n.id) === String(av.id)) ||
           (n.date === av.date && n.time === av.time && String(n.room_id) === String(av.room_id) && n.content === av.content)
@@ -2158,16 +2047,6 @@ async function initRuleComplianceBenchmarking(readyData = null) {
           notificationsList.push(av);
         }
       });
-    }
-
-    // Attempt to fetch latest telemetry from PocketBase if available
-    if (!readyData && pb && pb.collection) {
-      try {
-        const result = await pb.collection('telemetry').getList(1, 1000, { sort: '-created' });
-        if (result && result.items) {
-          telemetryItems = result.items;
-        }
-      } catch (_) {}
     }
 
     // Create hierarchy mappings
@@ -2186,11 +2065,9 @@ async function initRuleComplianceBenchmarking(readyData = null) {
     }
 
     roomsList.forEach(r => {
-      r.nodes = allNodes.filter(n => n.room_id === r.id);
-
       const floor = floorsMap[r.floor_id];
-      const rawBuilding = (floor && buildingsMap[floor.building_id]) || r.building_name || r.building || (buildingsResult && buildingsResult[0]?.name) || 'Main Campus';
-      const rawFloor = (floor && floor.name) || r.floor_name || r.floor || 'First Floor';
+      const rawBuilding = (floor && buildingsMap[floor.building_id]) || r.building_name || r.building || '';
+      const rawFloor = (floor && floor.name) || r.floor_name || r.floor || '';
       const rawRoom = r.name || r.room_name || r.id || 'Room';
 
       const bName = formatTitleCase(rawBuilding);
@@ -2200,329 +2077,21 @@ async function initRuleComplianceBenchmarking(readyData = null) {
       r.buildingName = bName;
       r.floorName = fName;
       r.roomName = rName;
-      r.fullName = `${bName} › ${fName} › ${rName}`;
-
-      if (rawBuilding === 'Unknown Building' && rawFloor === 'Unknown Floor') {
-        r.ladderLabel = [rName];
-      } else if (rawBuilding === 'Unknown Building') {
-        r.ladderLabel = [rName, fName];
-      } else {
-        r.ladderLabel = [rName, `${bName} • ${fName}`];
-      }
     });
 
-    // Fetch rule_nodes from IPC result or Supabase
-    try {
-      let ruleNodes = ruleNodesResult || [];
-      if (!ipcRulesLoaded && sb) {
-        const { data: rnData } = await sb.from('rule_nodes').select('*');
-        if (rnData) ruleNodes = rnData;
-      }
-      ruleNodesResult = ruleNodes;
-      rulesList.forEach(r => {
-        const rnForRule = ruleNodes.filter(rn => rn.rule_id === r.id);
-        r.nodeIds = rnForRule.map(rn => rn.node_id);
-        r.nodes = rnForRule.map(rn => {
-          const matched = allNodes.find(n => n.id === rn.node_id || n.name === rn.node_id);
-          return matched ? (matched.name || matched.id) : rn.node_id;
-        });
-      });
-    } catch (_) {
-      rulesList.forEach(r => { r.nodeIds = r.nodeIds || []; r.nodes = r.nodes || []; });
-    }
+    const registeredLocations = [
+      ...(buildingsResult || []).map(b => ({buildingKey:String(b.id), buildingName:formatTitleCase(b.name)})),
+      ...(floorsResult || []).map(f => ({buildingKey:f.building_id && String(f.building_id),
+        buildingName:formatTitleCase(buildingsMap[f.building_id]), floorKey:String(f.id), floorName:formatTitleCase(f.name)})),
+      ...roomsList.map(r => {
+        const buildingId = floorsMap[r.floor_id]?.building_id || r.building_id;
+        return {buildingKey:buildingId ? String(buildingId) : r.buildingName, buildingName:r.buildingName,
+          floorKey:r.floor_id ? String(r.floor_id) : r.floorName && JSON.stringify([r.buildingName,r.floorName]),
+          floorName:r.floorName, roomKey:String(r.id), roomName:r.roomName};
+      })
+    ];
 
-    // Build latest reading lookup
-    const latestByNode = {};
-    telemetryItems.forEach(item => {
-      if (item.node_id) latestByNode[item.node_id] = item;
-    });
-
-    // Fallback to Supabase live nodes table data
-    allNodes.forEach(n => {
-      const currentReading = {
-        node_id: n.name || n.id,
-        temperature: n.temp ?? n.temperature ?? 0,
-        temp: n.temp ?? n.temperature ?? 0,
-        battery: n.battery ?? 100,
-        status: n.status || 'online'
-      };
-      if (n.name && !latestByNode[n.name]) latestByNode[n.name] = currentReading;
-      if (n.id && !latestByNode[n.id]) latestByNode[n.id] = currentReading;
-    });
-
-    // Filter ONLY actively enabled rules!
-    // A rule that is disabled in the rules modal must NEVER evaluate violations,
-    // count breaches against live telemetry, or trigger violation records.
-    const activeEnabledRules = rulesList.filter(r => isRuleActiveAndEnabled(r));
-    const disabledRuleIds = new Set(rulesList.filter(r => !isRuleActiveAndEnabled(r)).map(r => String(r.id)));
-
-    // Include all active enabled rules (both temperature and battery thresholds)
-    const complianceViolationRules = activeEnabledRules;
-    const batteryRuleIds = new Set(rulesList.filter(r => r.type === 'battery').map(r => String(r.id)));
-
-    const roomLabels = [];
-    const complianceValues = [];
-    const barColors = [];
-    const borderColors = [];
-    const roomMeta = [];
-
-    let totalCompliance = 0;
-    let nonCompliantRooms = 0;
-    let violatingNodesTotal = 0;
-    let roomsNoRules = 0;
-
-    roomsList.forEach(room => {
-      const parsedNodes = parseRoomNodes(room.nodes);
-      let roomHasRules = false;
-      let nodesEvaluated = 0;
-      let nodesViolating = 0;
-      const violatingNodeKeys = new Set();
-
-      // Collect all configured rule IDs (active and historical) and node identifiers for this room
-      const allRoomRuleIds = new Set(rulesList.filter(r => r.room_id === room.id || r.room === room.id).map(r => String(r.id)));
-      const roomRuleIds = new Set(complianceViolationRules.filter(r => r.room_id === room.id || r.room === room.id).map(r => String(r.id)));
-      const roomNodeKeys = new Set();
-      parsedNodes.forEach(node => {
-        const nName = typeof node === 'string' ? node : node.name;
-        const nId = typeof node === 'object' ? node.id : node;
-        if (nName) roomNodeKeys.add(String(nName).toLowerCase());
-        if (nId) roomNodeKeys.add(String(nId).toLowerCase());
-      });
-
-      // Check if room has any rules in database (active or configured)
-      const hasAnyRuleInDB = rulesList.some(r =>
-        (r.room_id && String(r.room_id) === String(room.id)) ||
-        (r.room && String(r.room) === String(room.id)) ||
-        (r.nodeIds && r.nodeIds.some(nid => roomNodeKeys.has(String(nid).toLowerCase()))) ||
-        (r.nodes && r.nodes.some(nid => roomNodeKeys.has(String(nid).toLowerCase())))
-      );
-      room.hasAnyRuleInDB = hasAnyRuleInDB;
-
-      parsedNodes.forEach(node => {
-        const nodeId = typeof node === 'string' ? node : (node.name || node.id);
-        const nodePbId = typeof node === 'object' ? node.id : node;
-        if (!nodeId) return;
-
-        const nodeRules = getApplicableRules(complianceViolationRules, room.id, nodeId, nodePbId);
-        if (nodeRules.length > 0) roomHasRules = true;
-
-        const telemetry = latestByNode[nodeId] || latestByNode[nodePbId];
-        if (!telemetry || nodeRules.length === 0) return;
-
-        nodesEvaluated += 1;
-        const violated = nodeRules.some(rule => isRuleViolated(rule, telemetry));
-        if (violated) {
-          nodesViolating += 1;
-          violatingNodeKeys.add(String(nodeId).toLowerCase());
-        }
-      });
-
-      // Count all triggered notifications for this room (each notification = 1 violation)
-      // Note: Battery alerts and routine schedule notices (wake/sleep) are NOT room violations.
-      // Historical violations must be preserved even if the specific rule is currently disabled.
-      const roomTriggeredNotifs = notificationsList.filter(notif => {
-        if (notif.triggered === false) return false;
-
-        // Battery alerts are device notifications only, NOT room violations
-        if (isBatteryNotification(notif, batteryRuleIds)) return false;
-
-        // Routine schedule alerts (wake up, sleep time, schedules) are NOT room violations
-        if (isRoutineScheduleNotification(notif)) return false;
-
-        // Must match this room
-        const matchesRoom = (
-          (notif.room_id && String(notif.room_id) === String(room.id)) ||
-          (notif.roomId && String(notif.roomId) === String(room.id)) ||
-          (notif.room && String(notif.room) === String(room.id))
-        );
-
-        // 1. Direct rule ID match for this room (matches all configured rules for this room, active or disabled)
-        if (notif.rule_id && allRoomRuleIds.has(String(notif.rule_id))) return true;
-
-        // 2. Direct room match: ONLY if content is an environmental threshold breach
-        if (matchesRoom) {
-          const text = String(notif.content || notif.message || '').toLowerCase();
-          const isViolationContent = (
-            text.includes('temperature') ||
-            text.includes('temp ') ||
-            text.includes('threshold') ||
-            text.includes('breach') ||
-            text.includes('went above') ||
-            text.includes('went below') ||
-            text.includes('condition:')
-          );
-          if (isViolationContent) return true;
-        }
-
-        // 3. Node ID match for a node in this room (only if explicit violation content)
-        const notifNode = notif.node_id || notif.node || notif.control;
-        if (notifNode && roomNodeKeys.has(String(notifNode).toLowerCase())) {
-          const text = String(notif.content || notif.message || '').toLowerCase();
-          const isViolationContent = (
-            text.includes('temperature') ||
-            text.includes('temp ') ||
-            text.includes('threshold') ||
-            text.includes('breach') ||
-            text.includes('went above') ||
-            text.includes('went below') ||
-            text.includes('condition:')
-          );
-          if (isViolationContent) return true;
-        }
-
-        return false;
-      });
-
-      const triggeredNotifCount = roomTriggeredNotifs.length;
-
-      // Extract unique nodes that triggered notifications
-      roomTriggeredNotifs.forEach(notif => {
-        const text = String(notif.content || notif.message || '');
-        if (text.includes('|||')) {
-          const prefixNode = text.split('|||')[0].trim().toLowerCase();
-          if (prefixNode && roomNodeKeys.has(prefixNode)) {
-            violatingNodeKeys.add(prefixNode);
-          }
-        }
-        const textLower = text.toLowerCase();
-        for (const nKey of roomNodeKeys) {
-          if (nKey && textLower.includes(nKey)) {
-            violatingNodeKeys.add(nKey);
-          }
-        }
-        const notifNode = notif.node_id || notif.node || notif.control;
-        if (notifNode && roomNodeKeys.has(String(notifNode).toLowerCase())) {
-          violatingNodeKeys.add(String(notifNode).toLowerCase());
-        }
-      });
-
-      // Every notification triggered counts as a violation (preserve historical count + active)
-      const violations = Math.max(triggeredNotifCount, nodesViolating);
-
-      room.violations = violations;
-      room.triggeredNotifCount = triggeredNotifCount;
-      room.nodesEvaluated = nodesEvaluated;
-      room.nodesViolating = nodesViolating;
-      room.violatingNodeKeys = violatingNodeKeys;
-      room.roomHasRules = roomHasRules;
-      room.nodes = parsedNodes;
-
-      if (!roomHasRules && !hasAnyRuleInDB) {
-        roomsNoRules += 1;
-      }
-
-      // Only exclude rooms with completely no rules, no hardware nodes, and no violations
-      if (!roomHasRules && !hasAnyRuleInDB && (!room.nodes || room.nodes.length === 0) && triggeredNotifCount === 0) {
-        return;
-      }
-
-      totalCompliance += violations;
-      if (violations > 0) nonCompliantRooms += 1;
-      violatingNodesTotal += violatingNodeKeys.size > 0 ? violatingNodeKeys.size : nodesViolating;
-
-      roomLabels.push(room.ladderLabel || [room.roomName || room.name || room.id]);
-      complianceValues.push(violations);
-
-      let color = 'rgba(244, 63, 94, 0.88)'; // Rose for >2
-      let borderCol = '#e11d48';
-      if (violations === 0) {
-        color = 'rgba(16, 185, 129, 0.88)'; // Emerald for 0
-        borderCol = '#059669';
-      } else if (violations <= 2) {
-        color = 'rgba(245, 158, 11, 0.88)'; // Amber for 1-2
-        borderCol = '#d97706';
-      }
-
-      barColors.push(color);
-      borderColors.push(borderCol);
-
-      roomMeta.push({
-        violations,
-        triggeredNotifs: triggeredNotifCount,
-        nodesEvaluated,
-        nodesViolating,
-        hasRules: roomHasRules || hasAnyRuleInDB,
-        buildingName: room.buildingName,
-        floorName: room.floorName,
-        roomName: room.roomName,
-        fullName: room.fullName
-      });
-    });
-
-    // 1. Compile Room Rankings
-    const roomRankings = [];
-    roomsList.forEach(room => {
-      const violations = room.violations ?? 0;
-      if (!room.roomHasRules && !room.hasAnyRuleInDB && (!room.nodes || room.nodes.length === 0) && violations === 0) return;
-      roomRankings.push({
-        id: room.id,
-        name: room.roomName || room.name || 'Room',
-        buildingName: room.buildingName || 'Main Campus',
-        floorName: room.floorName || 'First Floor',
-        fullName: room.fullName || `${room.buildingName} › ${room.floorName} › ${room.roomName}`,
-        violations: violations,
-        nodesCount: (room.nodes || []).length,
-        violatingNodesCount: room.violatingNodeKeys ? room.violatingNodeKeys.size : 0,
-        status: violations > 2 ? 'Critical' : violations > 0 ? 'Moderate' : 'Compliant'
-      });
-    });
-    roomRankings.sort((a, b) => b.violations - a.violations || a.name.localeCompare(b.name));
-
-    // 2. Compile Floor Rankings
-    const floorMap = {};
-    roomsList.forEach(room => {
-      const bName = room.buildingName || 'Main Campus';
-      const fName = room.floorName || 'First Floor';
-      const floorKey = `${bName}__${fName}`;
-      if (!floorMap[floorKey]) {
-        floorMap[floorKey] = {
-          id: floorKey,
-          name: fName,
-          buildingName: bName,
-          violations: 0,
-          roomsCount: 0,
-          nonCompliantRooms: 0
-        };
-      }
-      const violations = room.violations ?? 0;
-      floorMap[floorKey].violations += violations;
-      floorMap[floorKey].roomsCount += 1;
-      if (violations > 0) floorMap[floorKey].nonCompliantRooms += 1;
-    });
-    const floorRankings = Object.values(floorMap);
-    floorRankings.sort((a, b) => b.violations - a.violations || a.name.localeCompare(b.name));
-
-    // 3. Compile Building Rankings
-    const bldgMap = {};
-    roomsList.forEach(room => {
-      const bName = room.buildingName || 'Main Campus';
-      if (!bldgMap[bName]) {
-        bldgMap[bName] = {
-          id: bName,
-          name: bName,
-          violations: 0,
-          floors: new Set(),
-          roomsCount: 0,
-          nonCompliantRooms: 0
-        };
-      }
-      const violations = room.violations ?? 0;
-      bldgMap[bName].violations += violations;
-      bldgMap[bName].floors.add(room.floorName || 'First Floor');
-      bldgMap[bName].roomsCount += 1;
-      if (violations > 0) bldgMap[bName].nonCompliantRooms += 1;
-    });
-    const buildingRankings = Object.values(bldgMap).map(b => ({
-      ...b,
-      floorsCount: b.floors.size
-    }));
-    buildingRankings.sort((a, b) => b.violations - a.violations || a.name.localeCompare(b.name));
-
-    currentRankingsData = {
-      rooms: roomRankings,
-      floors: floorRankings,
-      buildings: buildingRankings
-    };
+    const batteryRuleIds = new Set(rulesList.filter(rule => rule.type === 'battery').map(rule => String(rule.id)));
 
     // 4. Compile Violation History Events
     const historyEvents = [];
@@ -2552,65 +2121,30 @@ async function initRuleComplianceBenchmarking(readyData = null) {
         if (!isViolationText) return;
       }
 
-      let matchedRoom = null;
-      if (notif.room_id) matchedRoom = roomsList.find(r => String(r.id) === String(notif.room_id));
-      if (!matchedRoom && notif.roomId) matchedRoom = roomsList.find(r => String(r.id) === String(notif.roomId));
-      if (!matchedRoom && notif.room) matchedRoom = roomsList.find(r => String(r.id) === String(notif.room));
-
-      let nodeName = notif.node_id || notif.node || notif.control || null;
-      let cleanText = text;
-      if (text.includes('|||')) {
-        const parts = text.split('|||');
-        if (!nodeName && parts[0].trim()) {
-          nodeName = parts[0].trim();
-        }
-        cleanText = parts.slice(1).join('|||').trim();
+      const explicitId = notif.node_id || notif.nodeId;
+      const parts = text.split('|||');
+      const prefix = parts.length > 1 ? parts.shift().trim() : '';
+      const cleanText = parts.join('|||').trim();
+      const legacyName = notif.node || notif.control;
+      const reference = explicitId || legacyName || prefix;
+      const named = reference ? allNodes.filter(node => node.name === reference) : [];
+      const matchedNode = (reference && allNodes.find(node =>
+        [node.id, node.node_id, node.monitoring_id, node.device_id].includes(reference))) || (named.length === 1 ? named[0] : null);
+      const identifiers = [matchedNode?.id, matchedNode?.node_id, matchedNode?.device_id,
+        matchedNode?.name === explicitId ? null : explicitId].filter(Boolean);
+      const nodeName = [notif.controller_name, notif.control_name, notif.node_name, notif.nodeName, notif.sensor_name,
+        prefix, matchedNode?.name, legacyName].find(value => typeof value === 'string' && value.trim() &&
+          !identifiers.includes(value) && !/^(?:node_|(?:ecotrack[-_])?(?:esp32(?:s3)?|heltec)[-_:]|[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$)/i.test(value)) || 'Controller name unavailable';
+      const matchedRule = rulesList.find(rule => String(rule.id) === String(notif.rule_id));
+      const recordedRoomId = notif.room_id || notif.roomId || notif.room;
+      const roomRef = recordedRoomId || matchedRule?.room_id || matchedNode?.room_id;
+      let matchedRoom = roomRef && roomsList.find(room => String(room.id) === String(roomRef));
+      if (!roomRef && !matchedRoom && text) {
+        const matches = roomsList.filter(room => room.name && textLower.includes(room.name.toLowerCase()));
+        if (matches.length === 1) matchedRoom = matches[0];
       }
-
-      if (!matchedRoom && text) {
-        matchedRoom = roomsList.find(r => {
-          const rName = String(r.roomName || r.name || '').toLowerCase();
-          return rName && text.toLowerCase().includes(rName);
-        });
-      }
-
-      if (!matchedRoom && nodeName) {
-        const matchedNode = allNodes.find(n =>
-          (n.name && String(n.name).toLowerCase() === String(nodeName).toLowerCase()) ||
-          (n.id && String(n.id).toLowerCase() === String(nodeName).toLowerCase())
-        );
-        if (matchedNode && matchedNode.room_id) {
-          matchedRoom = roomsList.find(r => String(r.id) === String(matchedNode.room_id));
-        }
-      }
-
-      let matchedRule = null;
-      if (notif.rule_id) matchedRule = rulesList.find(r => String(r.id) === String(notif.rule_id));
-
-      if (!nodeName) {
-        const matchNode = cleanText.match(/control\s+([A-Za-z0-9_\-]+)/i) || cleanText.match(/node\s+([A-Za-z0-9_\-]+)/i) || cleanText.match(/AC\s+([A-Za-z0-9_\-]+)/i);
-        if (matchNode) nodeName = matchNode[1];
-      }
-      if (!nodeName && matchedRoom && matchedRoom.nodes && matchedRoom.nodes.length > 0) {
-        const fn = matchedRoom.nodes[0];
-        nodeName = typeof fn === 'string' ? fn : (fn.name || fn.id);
-      }
-      nodeName = nodeName || 'AC Control Unit';
-
-      let recordedVal = null;
-      const actualMatch = cleanText.match(/(?:was|actual[:\s]*)\s*(\d+(?:\.\d+)?)\s*(?:°C|C)?/i);
-      if (actualMatch) {
-        recordedVal = `${actualMatch[1]}°C`;
-      } else {
-        const valMatch = cleanText.match(/(\d+(?:\.\d+)?)\s*(?:°C|C)/i);
-        if (valMatch) {
-          recordedVal = `${valMatch[1]}°C`;
-        } else if (matchedRoom && latestByNode[nodeName]) {
-          recordedVal = `${Math.round(latestByNode[nodeName].temperature ?? latestByNode[nodeName].temp)}°C`;
-        } else {
-          recordedVal = 'Exceeded';
-        }
-      }
+      const actualMatch = cleanText.match(/(?:was|actual[:\s]*)\s*(-?\d+(?:\.\d+)?)\s*(?:°C|C)?/i);
+      const recordedVal = actualMatch ? actualMatch[1] + '°C' : 'Unavailable';
 
       let conditionText = 'Threshold Exceeded';
       if (matchedRule) {
@@ -2629,22 +2163,26 @@ async function initRuleComplianceBenchmarking(readyData = null) {
         }
       }
 
-      const buildingName = (matchedRoom && matchedRoom.buildingName) || 'Main Campus';
-      const floorName = (matchedRoom && matchedRoom.floorName) || 'First Floor';
-      const roomName = (matchedRoom && (matchedRoom.roomName || matchedRoom.name)) || 'Monitored Room';
+      const floorId = notif.floor_id || matchedRoom?.floor_id;
+      const buildingId = notif.building_id || floorsMap[floorId]?.building_id || matchedRoom?.building_id;
+      const buildingName = notif.building_name || formatTitleCase(buildingsMap[buildingId]) || matchedRoom?.buildingName || 'Building unavailable';
+      const floorName = notif.floor_name || formatTitleCase(floorsMap[floorId]?.name) || matchedRoom?.floorName || 'Floor unavailable';
+      const roomName = notif.room_name || matchedRoom?.roomName || 'Room unavailable';
+      const buildingKey = String(buildingId || buildingName);
+      const floorKey = String(floorId || JSON.stringify([buildingKey,floorName]));
 
       let timestampStr = '';
-      let timestampEpoch = 0;
-      if (notif.created) {
+      let timestampEpoch = null;
+      if (notif.created && Number.isFinite(Date.parse(notif.created))) {
         const d = new Date(notif.created);
         timestampEpoch = d.getTime();
         timestampStr = formatDateClean(d);
       } else if (notif.date && notif.time) {
         timestampStr = `${notif.date} • ${notif.time}`;
-        timestampEpoch = new Date(`${notif.date} ${notif.time}`).getTime() || Date.now();
+        const recorded = new Date(`${notif.date} ${notif.time}`).getTime();
+        if (Number.isFinite(recorded)) timestampEpoch = recorded;
       } else {
-        timestampStr = formatDateClean(new Date());
-        timestampEpoch = Date.now();
+        timestampStr = 'Time unavailable';
       }
 
       const eventKey = `${notif.id || ''}_${timestampEpoch}_${roomName}_${nodeName}`;
@@ -2655,6 +2193,8 @@ async function initRuleComplianceBenchmarking(readyData = null) {
           rawId: notif.id,
           timestamp: timestampStr,
           timestampEpoch: timestampEpoch,
+          buildingKey, floorKey,
+          roomKey: String(recordedRoomId || matchedRoom?.id || JSON.stringify([buildingKey,floorKey,roomName])),
           buildingName: buildingName,
           floorName: floorName,
           roomName: roomName,
@@ -2683,198 +2223,14 @@ async function initRuleComplianceBenchmarking(readyData = null) {
       });
     }
 
-    // If there are actively violating nodes with no history event yet, synthesize an active breach event
-    roomsList.forEach(room => {
-      if (room.nodesViolating > 0 && room.violatingNodeKeys) {
-        room.violatingNodeKeys.forEach(nKey => {
-          const hasEvent = historyEvents.some(e => e.roomName === (room.roomName || room.name) && String(e.nodeName).toLowerCase() === nKey);
-          if (!hasEvent) {
-            const now = new Date();
-            const telemetry = latestByNode[nKey] || {};
-            const recordedVal = `${Math.round(telemetry.temp ?? telemetry.temperature ?? 0)}°C`;
-            const activeEvent = {
-              id: `active-${room.id}-${nKey}`,
-              rawId: null,
-              timestamp: formatDateClean(now),
-              timestampEpoch: now.getTime(),
-              buildingName: room.buildingName || 'Main Campus',
-              floorName: room.floorName || 'First Floor',
-              roomName: room.roomName || room.name || 'Room',
-              nodeName: nKey,
-              ruleCondition: 'Active Breach',
-              recordedValue: recordedVal,
-              content: `Live telemetry exceeded rule threshold (${recordedVal})`,
-              severity: (parseFloat(recordedVal) >= 30) ? 'Critical' : 'Moderate',
-              rule: null,
-              room: room,
-              rawNotif: null
-            };
-            historyEvents.unshift(activeEvent);
-            if (typeof saveViolationToAuditHistory === 'function') {
-              saveViolationToAuditHistory({
-                id: activeEvent.id,
-                room_id: room.id,
-                content: activeEvent.content,
-                date: now.toISOString().split('T')[0],
-                time: now.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: true }),
-                triggered: true
-              });
-            }
-          }
-        });
-      }
-    });
-
     historyEvents.sort((a, b) => b.timestampEpoch - a.timestampEpoch);
     currentViolationHistory = historyEvents;
+    alertLocationDirectory = registeredLocations;
 
-    // Render Rankings & History Board
-    renderViolationRankings();
-    renderViolationHistoryTable();
-
-    // Update Summary Metric Cards (Positioned at TOP of Rule Violation Benchmarking)
-    const avgEl = document.getElementById('totalViolations');
-    const nonCompliantEl = document.getElementById('nonCompliantRooms');
-    const violatingEl = document.getElementById('violatingNodes');
-    const noRulesEl = document.getElementById('roomsNoRules');
-    const countBadge = document.getElementById('monitoredRoomsCountBadge');
-
-    if (avgEl) avgEl.textContent = totalCompliance;
-    if (nonCompliantEl) nonCompliantEl.textContent = nonCompliantRooms;
-    if (violatingEl) violatingEl.textContent = violatingNodesTotal;
-    if (noRulesEl) noRulesEl.textContent = roomsNoRules;
-    if (countBadge) {
-      countBadge.textContent = `${roomLabels.length} Monitored Room${roomLabels.length === 1 ? '' : 's'}`;
-    }
-
-    // Reveal the existing canvas before Chart.js measures its available width.
     if (!readyData) window.EcoDataBus?.mutate('rules:view', { rules, rooms, nodes, buildings, floors,
-      benchmark: { roomsResult, rulesResult, nodesResult, floorsResult, buildingsResult, ruleNodesResult, notificationsResult, telemetryItems } });
+      benchmark: { roomsResult, rulesResult, nodesResult, floorsResult, buildingsResult, notificationsResult } });
     finishRulesInitialLoading();
-    const chartWrapper = document.getElementById('ruleComplianceChartWrapper') || ctx.parentElement;
-    const emptyStateEl = document.getElementById('ruleComplianceEmptyState');
-
-    if (roomLabels.length === 0) {
-      if (chartWrapper) {
-        chartWrapper.classList.add('hidden');
-        chartWrapper.style.display = 'none';
-      }
-      if (emptyStateEl) {
-        emptyStateEl.classList.remove('hidden');
-        emptyStateEl.classList.add('flex');
-        emptyStateEl.style.display = 'flex';
-        const emptyTitle = document.getElementById('ruleComplianceEmptyTitle');
-        const emptyDesc = document.getElementById('ruleComplianceEmptyDesc');
-        if (emptyTitle && emptyDesc) {
-          if (complianceViolationRules.length === 0) {
-            emptyTitle.textContent = 'No Automation Rules Configured';
-            emptyDesc.textContent = 'All AC control nodes are operating normally. Configure rules on campus rooms to monitor thresholds and track real-time violations.';
-          } else {
-            emptyTitle.textContent = 'No Active Violations';
-            emptyDesc.textContent = 'All AC control nodes across configured rooms are operating within compliant rule parameters.';
-          }
-        }
-      }
-      if (ctx) ctx.style.display = 'none';
-      if (ruleComplianceChart) { ruleComplianceChart.destroy(); ruleComplianceChart = null; }
-      return;
-    } else {
-      if (chartWrapper) {
-        chartWrapper.classList.remove('hidden');
-        chartWrapper.style.display = 'block';
-      }
-      if (emptyStateEl) {
-        emptyStateEl.classList.add('hidden');
-        emptyStateEl.classList.remove('flex');
-        emptyStateEl.style.display = 'none';
-      }
-      if (ctx) ctx.style.display = 'block';
-    }
-
-    if (chartWrapper) {
-      let computedHeight = 135;
-      if (roomLabels.length === 1) {
-        computedHeight = 125;
-      } else if (roomLabels.length === 2) {
-        computedHeight = 175;
-      } else {
-        computedHeight = Math.min(650, Math.max(140, roomLabels.length * 52 + 50));
-      }
-      chartWrapper.style.height = `${computedHeight}px`;
-    }
-
-    const isDark = localStorage.getItem('ecoTrackTheme') === 'dark' || document.documentElement.classList.contains('dark');
-    const maxVal = Math.max(0, ...complianceValues);
-
-    if (typeof Chart === 'function') {
-      if (ruleComplianceChart) ruleComplianceChart.destroy();
-      ruleComplianceChart = new Chart(ctx.getContext('2d'), {
-        type: 'bar',
-        data: {
-          labels: roomLabels,
-          datasets: [{
-            label: 'Total Violations',
-            data: complianceValues,
-            backgroundColor: barColors,
-            borderColor: borderColors,
-            borderWidth: 1.5,
-            borderRadius: 8,
-            borderSkipped: false,
-            minBarLength: 6,
-            maxBarThickness: 24
-          }]
-        },
-        options: {
-          indexAxis: 'y',
-          responsive: true,
-          maintainAspectRatio: false,
-          layout: {
-            padding: { left: 6, right: 20, top: 6, bottom: 6 }
-          },
-          plugins: {
-            legend: { display: false },
-            tooltip: {
-              backgroundColor: isDark ? 'rgba(12, 19, 40, 0.95)' : 'rgba(255, 255, 255, 0.96)',
-              titleColor: isDark ? '#38bdf8' : '#0f172a',
-              bodyColor: isDark ? '#cbd5e1' : '#334155',
-              borderColor: isDark ? 'rgba(56, 189, 248, 0.25)' : 'rgba(0, 0, 0, 0.1)',
-              borderWidth: 1,
-              cornerRadius: 8,
-              padding: 12
-            }
-          },
-          scales: {
-            x: {
-              beginAtZero: true,
-              suggestedMax: Math.max(3, maxVal + 1),
-              ticks: {
-                color: isDark ? '#94a3b8' : '#64748b',
-                font: { size: 11, weight: '600' },
-                stepSize: 1,
-                precision: 0
-              },
-              grid: {
-                color: isDark ? 'rgba(255, 255, 255, 0.06)' : 'rgba(0, 0, 0, 0.05)',
-                drawBorder: false
-              },
-              title: {
-                display: true,
-                text: 'Violations Count',
-                color: isDark ? '#64748b' : '#94a3b8',
-                font: { size: 11, weight: '600' }
-              }
-            },
-            y: {
-              ticks: {
-                color: isDark ? '#f1f5f9' : '#1e293b',
-                font: { size: 12, weight: '700' }
-              },
-              grid: { display: false }
-            }
-          }
-        }
-      });
-    }
+    renderViolationHistoryTable();
   } catch (error) {
     console.warn('Rule compliance load error:', error);
     showRulesInitialLoadError(error);
@@ -2884,7 +2240,7 @@ async function initRuleComplianceBenchmarking(readyData = null) {
 // ===== VIOLATION RANKINGS & HISTORY BOARD HELPERS =====
 function formatDateClean(dateObj) {
   if (!dateObj || !(dateObj instanceof Date) || isNaN(dateObj.getTime())) {
-    dateObj = new Date();
+    return 'Time unavailable';
   }
   const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   const month = months[dateObj.getMonth()];
@@ -2897,223 +2253,105 @@ function formatDateClean(dateObj) {
   return `${month} ${day}, ${year} • ${hours}:${mins} ${ampm}`;
 }
 
-function renderViolationRankings() {
-  const container = document.getElementById('violationRankingsContainer');
-  if (!container) return;
-
-  const subtitleBadge = document.getElementById('rankingsSubtitleBadge');
-  if (subtitleBadge) {
-    if (currentRankingTab === 'rooms') subtitleBadge.textContent = 'Ranked by Room Breaches';
-    else if (currentRankingTab === 'floors') subtitleBadge.textContent = 'Ranked by Floor Breaches';
-    else if (currentRankingTab === 'buildings') subtitleBadge.textContent = 'Ranked by Building Breaches';
-  }
-
-  // Update tab buttons style
-  document.querySelectorAll('.ranking-tab-btn').forEach(btn => {
-    if (btn.dataset.tab === currentRankingTab) {
-      btn.className = 'ranking-tab-btn active px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all duration-200 cursor-pointer flex items-center gap-1.5 bg-[#10b981] text-white shadow-sm';
-    } else {
-      btn.className = 'ranking-tab-btn px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all duration-200 cursor-pointer flex items-center gap-1.5 text-gray-600 dark:text-gray-300 hover:text-black dark:hover:text-white';
-    }
-  });
-
-  const items = currentRankingsData[currentRankingTab] || [];
-
-  if (items.length === 0) {
-    container.innerHTML = `
-      <div class="flex flex-col items-center justify-center py-10 text-center">
-        <div class="w-10 h-10 rounded-xl bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center text-emerald-500 mb-2">
-          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2">
-            <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" />
-            <polyline points="22 4 12 14.01 9 11.01" />
-          </svg>
-        </div>
-        <h5 class="font-bold text-gray-800 dark:text-gray-200 text-sm">No Violations Recorded</h5>
-        <p class="text-xs text-gray-500 dark:text-gray-400 mt-0.5">All monitored ${currentRankingTab} are currently compliant.</p>
-      </div>
-    `;
+function renderHistoryTrend(events, level) {
+  const plot = document.getElementById('historyTrendPlot');
+  const summary = document.getElementById('historyTrendSummary');
+  const title = document.getElementById('historyTrendTitle');
+  const dated = events.filter(event => Number.isFinite(event.timestampEpoch));
+  if (!dated.length || typeof Chart !== 'function') {
+    historyTrendChart?.destroy();
+    historyTrendChart = null;
+    plot.hidden = true;
+    title.textContent = 'Recorded alerts over time';
+    summary.textContent = !events.length ? 'No recorded alerts to plot.' :
+      !dated.length ? 'These alerts have no recorded date.' : 'Chart unavailable. Alert records are listed below.';
     return;
   }
 
-  const maxViolations = Math.max(1, ...items.map(i => i.violations || 0));
-
-  const totalRankingItems = items.length;
-  const totalRankingPages = Math.max(1, Math.ceil(totalRankingItems / RANKING_PAGE_SIZE));
-  if (currentRankingPage > totalRankingPages) currentRankingPage = totalRankingPages;
-  if (currentRankingPage < 1) currentRankingPage = 1;
-
-  const rankStart = (currentRankingPage - 1) * RANKING_PAGE_SIZE;
-  const rankEnd = Math.min(rankStart + RANKING_PAGE_SIZE, totalRankingItems);
-  const pageRankItems = items.slice(rankStart, rankEnd);
-
-  let html = `
-    <table class="eco-data-table w-full text-left border-collapse">
-      <thead class="bg-[#0b291d] dark:bg-[#081a14] text-white dark:text-[#a7f3d0] sticky top-0 z-10 text-[11px] font-bold uppercase tracking-wider">
-        <tr>
-          <th scope="col" class="px-4 py-3.5 text-center w-16">RANK</th>
-          <th scope="col" class="px-4 py-3.5">${currentRankingTab === 'rooms' ? 'ROOM & LOCATION' : currentRankingTab === 'floors' ? 'FLOOR & BUILDING' : 'BUILDING'}</th>
-          <th scope="col" class="px-4 py-3.5 text-center">VIOLATIONS</th>
-          <th scope="col" class="px-4 py-3.5">${currentRankingTab === 'rooms' ? 'ACTIVE CONTROLS' : 'COVERAGE'}</th>
-          <th scope="col" class="px-4 py-3.5 min-w-[200px]">BREACH LEVEL & DENSITY</th>
-          <th scope="col" class="px-4 py-3.5 text-right pr-4">STATUS</th>
-        </tr>
-      </thead>
-      <tbody class="divide-y divide-gray-100 dark:divide-white/5 text-gray-800 dark:text-gray-200 text-xs">
-  `;
-
-  pageRankItems.forEach((item, idx) => {
-    const index = rankStart + idx;
-    const rank = index + 1;
-    let medalClass = 'ranking-medal ranking-medal-default';
-    let medalText = `#${rank}`;
-    if (rank === 1) {
-      medalClass = 'ranking-medal ranking-medal-1';
-      medalText = '🥇 1';
-    } else if (rank === 2) {
-      medalClass = 'ranking-medal ranking-medal-2';
-      medalText = '🥈 2';
-    } else if (rank === 3) {
-      medalClass = 'ranking-medal ranking-medal-3';
-      medalText = '🥉 3';
-    }
-
-    const violations = item.violations || 0;
-    const pct = Math.min(100, Math.round((violations / maxViolations) * 100));
-
-    let statusPill = '';
-    let barColor = 'bg-emerald-500';
-    let violationBadgeColor = 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400 border-emerald-300 dark:border-emerald-500/30';
-
-    if (violations > 2) {
-      statusPill = '<span class="px-2.5 py-1 rounded-full text-[11px] font-bold bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-400 border border-rose-300 dark:border-rose-500/30">⚠️ Critical</span>';
-      barColor = 'bg-rose-500';
-      violationBadgeColor = 'bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 border-rose-300 dark:border-rose-500/30';
-    } else if (violations > 0) {
-      statusPill = '<span class="px-2.5 py-1 rounded-full text-[11px] font-bold bg-amber-100 text-amber-700 dark:bg-amber-950/60 dark:text-amber-400 border border-amber-300 dark:border-amber-500/30">⚡ Moderate</span>';
-      barColor = 'bg-amber-500';
-      violationBadgeColor = 'bg-amber-50 dark:bg-amber-950/40 text-amber-600 dark:text-amber-400 border-amber-300 dark:border-amber-500/30';
-    } else {
-      statusPill = '<span class="px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-400 border border-emerald-300 dark:border-emerald-500/30">✅ Compliant</span>';
-      barColor = 'bg-emerald-500';
-    }
-
-    let colTitle = '';
-    let colCoverage = '';
-
-    if (currentRankingTab === 'rooms') {
-      colTitle = `
-        <div>
-          <span class="font-bold text-sm text-gray-900 dark:text-white block">${item.name}</span>
-          <span class="text-[11px] text-gray-500 dark:text-gray-400">${item.buildingName} • ${item.floorName}</span>
-        </div>
-      `;
-      colCoverage = `
-        <div class="flex items-center gap-1.5">
-          <span class="font-bold text-gray-700 dark:text-gray-300">${item.nodesCount || 1} node${(item.nodesCount || 1) === 1 ? '' : 's'}</span>
-          ${item.violatingNodesCount > 0 ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-rose-500/10 text-rose-600 dark:text-rose-400 font-semibold border border-rose-500/20">${item.violatingNodesCount} drifting</span>` : ''}
-        </div>
-      `;
-    } else if (currentRankingTab === 'floors') {
-      colTitle = `
-        <div>
-          <span class="font-bold text-sm text-gray-900 dark:text-white block">${item.name}</span>
-          <span class="text-[11px] text-gray-500 dark:text-gray-400">${item.buildingName}</span>
-        </div>
-      `;
-      colCoverage = `
-        <span class="font-bold text-gray-700 dark:text-gray-300">${item.nonCompliantRooms} of ${item.roomsCount} room${item.roomsCount === 1 ? '' : 's'} affected</span>
-      `;
-    } else {
-      colTitle = `
-        <div>
-          <span class="font-bold text-sm text-gray-900 dark:text-white block">${item.name}</span>
-          <span class="text-[11px] text-gray-500 dark:text-gray-400">${item.floorsCount} Monitored Floor${item.floorsCount === 1 ? '' : 's'}</span>
-        </div>
-      `;
-      colCoverage = `
-        <span class="font-bold text-gray-700 dark:text-gray-300">${item.nonCompliantRooms} of ${item.roomsCount} room${item.roomsCount === 1 ? '' : 's'} affected</span>
-      `;
-    }
-
-    html += `
-      <tr class="violation-row-hover hover:bg-gray-50/60 dark:hover:bg-slate-800/40 transition-colors">
-        <td class="px-4 py-3 text-center">
-          <span class="${medalClass}">${medalText}</span>
-        </td>
-        <td class="px-4 py-3">
-          ${colTitle}
-        </td>
-        <td class="px-4 py-3 text-center">
-          <span class="inline-flex items-center justify-center font-mono font-extrabold text-xs px-2.5 py-1 rounded-full border ${violationBadgeColor}">
-            ${violations} Breach${violations === 1 ? '' : 'es'}
-          </span>
-        </td>
-        <td class="px-4 py-3">
-          ${colCoverage}
-        </td>
-        <td class="px-4 py-3">
-          <div class="flex items-center gap-3">
-            <div class="flex-1 bg-gray-200 dark:bg-slate-700/60 rounded-full h-2 overflow-hidden shadow-inner">
-              <div class="h-2 rounded-full ${barColor} ranking-progress-bar" style="width: ${pct}%"></div>
-            </div>
-            <span class="font-mono font-bold text-[11px] text-gray-500 dark:text-gray-400 w-8 text-right">${pct}%</span>
-          </div>
-        </td>
-        <td class="px-4 py-3 text-right pr-4">
-          ${statusPill}
-        </td>
-      </tr>
-    `;
+  // History is newest first. Calendar buckets use the same local dates as the table.
+  const newest = new Date(dated[0].timestampEpoch);
+  const oldest = new Date(dated[dated.length - 1].timestampEpoch);
+  const spanDays = (newest - oldest) / 86400000;
+  const unit = spanDays > 730 ? 'year' : spanDays > 45 ? 'month' : 'day';
+  function bucketStart(timestamp) {
+    const date = new Date(timestamp);
+    date.setHours(0, 0, 0, 0);
+    if (unit !== 'day') date.setDate(1);
+    if (unit === 'year') date.setMonth(0);
+    return date;
+  }
+  const counts = new Map(), groups = new Map();
+  for (const event of dated) {
+    const key = bucketStart(event.timestampEpoch).getTime();
+    counts.set(key, (counts.get(key) || 0) + 1);
+    const id = event[level.key];
+    if (!groups.has(id)) groups.set(id,{id, name:event[level.name], counts:new Map(), total:0});
+    const group = groups.get(id);
+    group.counts.set(key,(group.counts.get(key) || 0)+1);
+    group.total++;
+  }
+  const format = new Intl.DateTimeFormat(undefined, {
+    year: 'numeric', month: unit === 'year' ? undefined : 'short', day: unit === 'day' ? 'numeric' : undefined
   });
-
-  html += `
-      </tbody>
-    </table>
-  `;
-
-  if (totalRankingPages > 1) {
-    html += `
-      <div class="mt-4 pt-3 border-t border-gray-100 dark:border-white/5 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs">
-        <div class="font-bold text-gray-500 dark:text-gray-400">
-          Showing ${rankStart + 1} to ${rankEnd} of ${totalRankingItems} (Page ${currentRankingPage} of ${totalRankingPages})
-        </div>
-        <div class="flex items-center gap-1.5">
-          <button type="button" id="rankingPrevBtn" ${currentRankingPage <= 1 ? 'disabled' : ''} class="px-3 py-1.5 bg-white dark:bg-slate-900 border border-gray-200 dark:border-white/10 rounded-xl font-bold text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-slate-800 disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer">
-            ‹ Previous
-          </button>
-          <button type="button" id="rankingNextBtn" ${currentRankingPage >= totalRankingPages ? 'disabled' : ''} class="px-3 py-1.5 bg-white dark:bg-slate-900 border border-gray-200 dark:border-white/10 rounded-xl font-bold text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-slate-800 disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer">
-            Next ›
-          </button>
-        </div>
-      </div>
-    `;
+  const labels = [], values = [], buckets = [];
+  for (const date = bucketStart(oldest); date <= newest;) {
+    buckets.push(date.getTime());
+    labels.push(format.format(date));
+    values.push(counts.get(date.getTime()) || 0);
+    if (unit === 'day') date.setDate(date.getDate() + 1);
+    else if (unit === 'month') date.setMonth(date.getMonth() + 1);
+    else date.setFullYear(date.getFullYear() + 1);
   }
+  const peak = Math.max(...values);
+  const undated = events.length - dated.length;
+  const dimension = level.name.replace('Name','');
+  title.textContent = 'Recorded alerts per ' + unit + ' by ' + dimension;
+  summary.textContent = `${dated.length} dated alert${dated.length === 1 ? '' : 's'} · Peak of ${peak} (${labels[values.indexOf(peak)]})` +
+    (undated ? ` · ${undated} without a recorded date` : '');
+  plot.hidden = false;
 
-  container.innerHTML = html;
-
-  const rkPrev = container.querySelector('#rankingPrevBtn');
-  if (rkPrev) {
-    rkPrev.addEventListener('click', () => {
-      if (currentRankingPage > 1) {
-        currentRankingPage--;
-        renderViolationRankings();
-      }
-    });
+  const theme = getComputedStyle(plot);
+  const textColor = theme.getPropertyValue('--eco-secondary').trim();
+  const ranked = [...groups.values()].sort((a,b) => b.total-a.total || a.name.localeCompare(b.name));
+  const colors = [theme.getPropertyValue('--eco-accent').trim(), '#3b82f6', '#a78bfa', '#f59e0b', '#ec4899', '#94a3b8'];
+  const series = ranked.slice(0, 5);
+  if (ranked.length > series.length) {
+    const other = {name:'Other '+dimension+'s', counts:new Map()};
+    for (const group of ranked.slice(5)) for (const [key,count] of group.counts) {
+      other.counts.set(key,(other.counts.get(key) || 0)+count);
+    }
+    series.push(other);
   }
-  const rkNext = container.querySelector('#rankingNextBtn');
-  if (rkNext) {
-    rkNext.addEventListener('click', () => {
-      if (currentRankingPage < totalRankingPages) {
-        currentRankingPage++;
-        renderViolationRankings();
-      }
-    });
+  const data = { labels, datasets:series.map((group,index) => ({
+    label:group.name, data:buckets.map(key=>group.counts.get(key) || 0),
+    maxBarThickness:48, backgroundColor:colors[index], borderRadius:3
+  })) };
+  function chooseSeries(index) {
+    if (!series[index]?.id) return;
+    const select = document.getElementById(level.select);
+    select.value = series[index].id;
+    select.dispatchEvent(new Event('change', {bubbles:true}));
+  }
+  const options = { responsive: true, maintainAspectRatio: false, animation: false,
+    onClick:(_, elements) => { if (elements.length) chooseSeries(elements[0].datasetIndex); },
+    plugins: { legend: { position:'bottom', onClick:(_, item)=>chooseSeries(item.datasetIndex), labels:{color:textColor, usePointStyle:true, boxHeight:8} } },
+    scales: {
+      x: { stacked:true, grid: { display: false }, ticks: { color: textColor, maxTicksLimit: 8, maxRotation: 0 } },
+      y: { stacked:true, beginAtZero: true, ticks: { color: textColor, precision: 0 }, grid: { color: theme.getPropertyValue('--eco-border').trim() } }
+    }
+  };
+  if (historyTrendChart) {
+    historyTrendChart.data = data;
+    historyTrendChart.options = options;
+    historyTrendChart.update('none');
+  } else {
+    historyTrendChart = new Chart(document.getElementById('historyTrendCanvas'), { type: 'bar', data, options });
   }
 }
 
 function renderViolationHistoryTable() {
   const tbody = document.getElementById('violationHistoryTableBody');
-  if (!tbody) return;
+  if (!tbody || !rulesPageHasContent) return;
 
   const totalBadge = document.getElementById('violationHistoryTotalBadge');
   const pageInfo = document.getElementById('violationHistoryPageInfo');
@@ -3124,7 +2362,33 @@ function renderViolationHistoryTable() {
   const q = (violationHistorySearchQuery || '').trim().toLowerCase();
   const sevFilter = violationHistorySeverityFilter || 'all';
 
-  const filtered = currentViolationHistory.filter(item => {
+  let scoped = currentViolationHistory;
+  let locations = [...alertLocationDirectory, ...currentViolationHistory];
+  const unselectedParents = [];
+  let breakdown = alertLocationLevels[0];
+  for (const [index, level] of alertLocationLevels.entries()) {
+    const select = document.getElementById(level.select);
+    const choices = new Map();
+    for (const item of locations) {
+      const id = item[level.key];
+      if (!id || !item[level.name] || choices.has(id)) continue;
+      choices.set(id, [...unselectedParents.map(parent => item[parent.name]), item[level.name]].filter(Boolean).join(' / '));
+    }
+    const options = [['',level.all], ...[...choices].sort((a,b) => a[1].localeCompare(b[1]))];
+    const selected = choices.has(select.value) ? select.value : '';
+    if (options.length !== select.options.length || options.some(([key,label], i) =>
+      select.options[i].value !== key || select.options[i].text !== label)) {
+      select.replaceChildren(...options.map(([key,label]) => new Option(label,key)));
+    }
+    select.value = selected;
+    select.disabled = !choices.size;
+    if (selected) {
+      scoped = scoped.filter(item => item[level.key] === selected);
+      locations = locations.filter(item => item[level.key] === selected);
+      breakdown = alertLocationLevels[Math.min(index+1, alertLocationLevels.length-1)];
+    } else unselectedParents.push(level);
+  }
+  const filtered = scoped.filter(item => {
     if (sevFilter === 'critical' && item.severity !== 'Critical') return false;
     if (sevFilter === 'moderate' && item.severity !== 'Moderate') return false;
 
@@ -3135,6 +2399,7 @@ function renderViolationHistoryTable() {
     return true;
   });
 
+  renderHistoryTrend(filtered, breakdown);
   const totalItems = filtered.length;
   const totalPages = Math.max(1, Math.ceil(totalItems / violationHistoryPageSize));
 
@@ -3151,8 +2416,9 @@ function renderViolationHistoryTable() {
 
   if (totalBadge) totalBadge.textContent = `${totalItems} Event${totalItems === 1 ? '' : 's'}`;
   if (pageInfo) {
+    pageInfo.parentElement.style.display = totalPages > 1 ? '' : 'none';
     pageInfo.textContent = totalItems === 0
-      ? 'Showing 0 to 0 of 0 violations'
+      ? 'No recorded alerts'
       : `Showing ${startIndex + 1} to ${endIndex} of ${totalItems} violations (Page ${violationHistoryCurrentPage} of ${totalPages})`;
   }
 
@@ -3225,9 +2491,9 @@ function renderViolationHistoryTable() {
                 <polyline points="9 12 11 14 15 10"/>
               </svg>
             </div>
-            <h4 class="font-bold text-sm text-slate-800 dark:text-white mb-1">Zero Policy Violations</h4>
+            <h4 class="font-bold text-sm text-slate-800 dark:text-white mb-1">No recorded alerts</h4>
             <p class="text-xs text-slate-500 dark:text-gray-400 leading-relaxed">
-              All monitored air conditioning units and AC devices are currently operating within configured safe parameters.
+              No alert events match this view.
             </p>
           </div>
         </td>
@@ -3252,16 +2518,16 @@ function renderViolationHistoryTable() {
       <tr class="violation-row-hover hover:bg-gray-50/60 dark:hover:bg-slate-800/40 transition-colors">
         <td class="px-4 py-3 text-center font-mono text-gray-500 dark:text-gray-400 font-semibold">${rowNum}</td>
         <td class="px-4 py-3 whitespace-nowrap">
-          <span class="font-medium text-gray-800 dark:text-gray-200 block">${item.timestamp}</span>
+          <span class="font-medium text-gray-800 dark:text-gray-200 block">${ecoEscapeHtml(item.timestamp)}</span>
         </td>
-        <td class="px-4 py-3 font-medium text-gray-800 dark:text-gray-200">${item.buildingName}</td>
-        <td class="px-4 py-3 font-medium text-gray-800 dark:text-gray-200">${item.floorName}</td>
-        <td class="px-4 py-3 font-bold text-gray-900 dark:text-white">${item.roomName}</td>
+        <td class="px-4 py-3 font-medium text-gray-800 dark:text-gray-200">${ecoEscapeHtml(item.buildingName)}</td>
+        <td class="px-4 py-3 font-medium text-gray-800 dark:text-gray-200">${ecoEscapeHtml(item.floorName)}</td>
+        <td class="px-4 py-3 font-bold text-gray-900 dark:text-white">${ecoEscapeHtml(item.roomName)}</td>
         <td class="px-4 py-3">
-          <span class="px-2 py-0.5 bg-gray-100 dark:bg-slate-800 rounded font-mono text-[11px] text-gray-700 dark:text-gray-300 border border-gray-200 dark:border-white/5">${item.nodeName}</span>
+          <span class="font-semibold text-gray-800 dark:text-gray-200">${ecoEscapeHtml(item.nodeName)}</span>
         </td>
-        <td class="px-4 py-3 font-semibold text-gray-700 dark:text-gray-300">${item.ruleCondition}</td>
-        <td class="px-4 py-3 ${recordedClass}">${item.recordedValue}</td>
+        <td class="px-4 py-3 font-semibold text-gray-700 dark:text-gray-300">${ecoEscapeHtml(item.ruleCondition)}</td>
+        <td class="px-4 py-3 ${recordedClass}">${ecoEscapeHtml(item.recordedValue)}</td>
         <td class="px-4 py-3 text-center">${sevBadge}</td>
         <td class="px-4 py-3 text-right pr-4">
           <button type="button" class="view-violation-detail-btn px-3 py-1 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30 rounded-lg font-bold text-xs transition-all cursor-pointer inline-flex items-center gap-1 shadow-xs" data-id="${item.id}">
@@ -3313,10 +2579,10 @@ function openViolationDetailModal(eventId) {
   if (eventIdEl) eventIdEl.textContent = `Event #${item.id}`;
 
   const bEl = document.getElementById('modalBuildingName');
-  if (bEl) bEl.textContent = item.buildingName || 'Main Campus';
+  if (bEl) bEl.textContent = item.buildingName || 'Building unavailable';
 
   const fEl = document.getElementById('modalFloorName');
-  if (fEl) fEl.textContent = item.floorName || 'First Floor';
+  if (fEl) fEl.textContent = item.floorName || 'Floor unavailable';
 
   const rEl = document.getElementById('modalRoomName');
   if (rEl) rEl.textContent = item.roomName || 'Room';
@@ -3362,7 +2628,7 @@ function openViolationDetailModal(eventId) {
         timestamp: Date.now()
       };
       try { sessionStorage.setItem('pendingNav', JSON.stringify(navPayload)); } catch (_) {}
-      try { localStorage.setItem('ecoTrack_pendingNotificationNav', JSON.stringify(navPayload)); } catch (_) {}
+      try { (window.EcoTrackAccountStorage || localStorage).setItem('ecoTrack_pendingNotificationNav', JSON.stringify(navPayload)); } catch (_) {}
     };
   }
 
@@ -3381,66 +2647,12 @@ function closeViolationDetailModal() {
   if (modal) modal.style.display = 'none';
 }
 
-function parseRoomNodes(nodesField) {
-  if (!nodesField) return [];
-  if (Array.isArray(nodesField)) return nodesField;
-  if (typeof nodesField === 'string') {
-    try {
-      return nodesField ? JSON.parse(nodesField) : [];
-    } catch (_) {
-      return [];
-    }
-  }
-  return [];
-}
-
-function getApplicableRules(rules, roomId, nodeId, nodePbId) {
-  return rules.filter(rule => {
-    if (rule.room_id && rule.room_id !== roomId) return false;
-
-    const targetsNode = (rule.nodeIds && (rule.nodeIds.includes(nodeId) || rule.nodeIds.includes(nodePbId))) ||
-                        (rule.nodes && (rule.nodes.includes(nodeId) || rule.nodes.includes(nodePbId)));
-
-    const isRoomWide = (!rule.nodeIds || rule.nodeIds.length === 0) && (!rule.nodes || rule.nodes.length === 0);
-
-    return targetsNode || isRoomWide;
-  });
-}
-
 function isRuleActiveAndEnabled(rule) {
   if (!rule) return false;
   if (rule.enabled === false || rule.enabled === 'false' || rule.enabled === 0) return false;
   if (rule.active === false || rule.active === 'false' || rule.active === 0) return false;
   if (rule.status === 'disabled' || rule.status === 'inactive') return false;
   return true;
-}
-
-function isRuleViolated(rule, telemetry) {
-  if (!telemetry || !rule) return false;
-  // A rule that is disabled in the rules modal must NEVER evaluate violations
-  if (!isRuleActiveAndEnabled(rule)) return false;
-
-  if (rule.type === 'battery') {
-    const bat = Number(telemetry.battery);
-    if (Number.isNaN(bat)) return false;
-    const ruleVal = Number(rule.value);
-    const batPct = bat <= 5 ? Math.max(0, Math.min(100, Math.round(((bat - 3.0) / 1.2) * 100))) : bat;
-    if (rule.condition === 'below') return batPct < ruleVal;
-    if (rule.condition === 'equals') return batPct === ruleVal;
-    if (rule.condition === 'above') return batPct > ruleVal;
-    return false;
-  }
-
-  if (rule.type === 'temperature') {
-    const temp = Number(telemetry.temperature ?? telemetry.temp);
-    if (Number.isNaN(temp)) return false;
-    const ruleValue = normalizeTemperatureRuleValue(rule.value, rule.unit);
-    if (rule.condition === 'above') return temp > ruleValue;
-    if (rule.condition === 'below') return temp < ruleValue;
-    return false;
-  }
-
-  return false;
 }
 
 function isBatteryNotification(notif, batteryRuleIds = new Set()) {
@@ -3468,11 +2680,3 @@ function isRoutineScheduleNotification(notif) {
     text.includes('routine')
   );
 }
-
-function normalizeTemperatureRuleValue(value, unit) {
-  const numericValue = Number(value);
-  if (Number.isNaN(numericValue)) return 0;
-  if (unit === '°F') return (numericValue - 32) * (5 / 9);
-  return numericValue;
-}
-

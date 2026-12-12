@@ -59,6 +59,7 @@ async function open({ clock = false } = {}) {
       }
       if (url.pathname === '/auth/v1/user') { state.userRequests++; return reply(user); }
       if (url.pathname === '/auth/v1/logout') { state.logouts++; state.revoked = true; return reply(null, 204); }
+      if (url.pathname === '/rest/v1/rpc/ecotrack_workspace_profile') return reply({ code: 'PGRST202', message: 'Workspace migration unavailable in this fixture' }, 404);
       if (url.pathname === '/rest/v1/rpc/ecotrack_my_profile') { await profileGate; return reply({
         id: 'admin-fixture', authUserId: user.id, name: 'Fixture administrator', email: user.email,
         userType: 'admin', role: 'Administrator', is_active: state.active, is_archived: false
@@ -66,7 +67,6 @@ async function open({ clock = false } = {}) {
     }
     if (url.origin === site) return route.continue();
     if (url.hostname === 'cdn.tailwindcss.com') return route.fulfill({ path: path.join(publicRoot, 'vendor/tailwindcss.js'), contentType: 'text/javascript' });
-    if (url.origin === 'http://127.0.0.1:5000' && url.pathname === '/api/analytics/snapshot') return reply({ success: true });
     blockedRequests.push(url.origin + url.pathname); return route.abort();
   });
   await context.routeWebSocket(/.*/, socket => socket.close());

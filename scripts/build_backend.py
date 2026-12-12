@@ -6,6 +6,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+from verify_backend_artifact import source_files, write_receipt, smoke_models, RECEIPT
 
 ROOT = Path(__file__).resolve().parents[1]
 MODEL = ROOT / 'backend/ml/control_extra_trees'
@@ -14,14 +15,20 @@ WORK = ROOT / 'artifacts/packaging/backend-work'
 
 
 def main():
-    manifest = json.loads((MODEL / 'manifest.json').read_text(encoding='utf-8'))
-    for package, version in manifest['versions'].items():
-        actual = importlib.metadata.version(package)
-        if actual != version:
-            raise RuntimeError(f'{package} is {actual}; the model requires {version}.')
-    for name, expected in manifest['artifacts'].items():
-        if hashlib.sha256((MODEL / name).read_bytes()).hexdigest() != expected:
-            raise RuntimeError(f'Model integrity verification failed for {name}.')
+    expected_source = source_files(ROOT)
+    receipt = OUTPUT / 'ecotrack-backend' / RECEIPT
+    if receipt.exists():
+        receipt.unlink()
+    for model in ('extra_trees', 'random_forest', 'xgboost'):
+        directory = ROOT / 'backend' / 'ml' / ('control_' + model)
+        manifest = json.loads((directory / 'manifest.json').read_text(encoding='utf-8'))
+        for package, version in manifest['versions'].items():
+            actual = importlib.metadata.version(package)
+            if actual != version:
+                raise RuntimeError(f'{package} is {actual}; the model requires {version}.')
+        for name, expected in manifest['artifacts'].items():
+            if hashlib.sha256((directory / name).read_bytes()).hexdigest() != expected:
+                raise RuntimeError(f'Model integrity verification failed for {model}/{name}.')
     assert OUTPUT.resolve().is_relative_to(ROOT) and WORK.resolve().is_relative_to(ROOT)
     subprocess.run([sys.executable, '-m', 'PyInstaller', '--noconfirm',
         '--distpath', str(OUTPUT), '--workpath', str(WORK),
@@ -39,6 +46,13 @@ def main():
                (p.name.startswith('.env') or p.name.endswith(('.db', '.key')))]
     if private:
         raise RuntimeError('A private runtime file was unexpectedly collected.')
+    write_receipt(ROOT, executable.parent, expected_source)
+    try:
+        models = smoke_models(ROOT, executable.parent)
+    except Exception:
+        receipt.unlink(missing_ok=True)
+        raise
+    print('Verified frozen models:', ', '.join(row['model'] for row in models))
     print('Verified backend runtime:', executable)
 
 

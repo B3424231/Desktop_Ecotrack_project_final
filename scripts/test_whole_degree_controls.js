@@ -6,6 +6,7 @@ const control=read('public/control.html'),dashboard=read('public/dashboard.html'
 function section(source,start,end){const a=source.indexOf(start),b=source.indexOf(end,a+start.length);assert(a>=0&&b>a,start);return source.slice(a,b);}
 class Element {
  constructor(id=''){this.id=id;this.dataset={};this.style={};this.children=[];this.handlers={};this.textContent='';this.disabled=false;this.innerHTML='';this.classList={add(){},remove(){},toggle(){},contains(){return false;}};}
+ insertBefore(child,before){this.children=this.children.filter(item=>item!==child);this.children.splice(before?this.children.indexOf(before):this.children.length,0,child);child.remove=()=>{this.children=this.children.filter(item=>item!==child);};}
  appendChild(child){this.children.push(child);return child;}
  replaceChildren(...children){this.children=children;}
  addEventListener(name,fn){(this.handlers[name]||=[]).push(fn);}
@@ -36,7 +37,7 @@ function fixture(){
   AirconProfileManager:{getById:()=>d,getAll:()=>[d],getControllableById:()=>d,getControllable:()=>[d]},NodeService:{getNodes:()=>[],getNode:()=>({status:online?'online':'offline',capabilities:{ir_transmitter:true,ir_receiver:true}}),isNodeOnline:()=>online},
   CommandManager:{dispatch:async request=>{calls.push(structuredClone(request));return {success:!context.fail,message:'Fixture dispatch'};}},
   getControllerDisplayName:()=> 'Fixture controller',getControllerLabel:()=> 'Fixture controller',getAirconDisplayName:()=> 'Fixture AC',
-  openCommandErrorModal(){},renderDeviceDropdown(){},commandStatusText:get('commandStatusText'),commandLatencyText:get('commandLatencyText')});
+  receiverWorkspaceDevice:()=>null,openCommandErrorModal(){},renderDeviceDropdown(){},commandStatusText:get('commandStatusText'),commandLatencyText:get('commandLatencyText')});
  context.EcoToast={show:message=>toasts.push(message)};
  for(const m of control.matchAll(/const (\w+) = document\.getElementById\('([^']+)'\);/g))if(!context[m[1]])context[m[1]]=get(m[2]);
  const card=get('ac-card-fixture');card.querySelector=selector=>selector==='.target-temp-val'?get('dashValue'):null;

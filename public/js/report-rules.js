@@ -47,7 +47,7 @@
    const aliases=new Set([device.id,device.device_id,device.name,device.aircon_name,...linked.flatMap(node=>[node.id,node.name])].filter(Boolean).map(key));
    const historical=observations.filter(row=>row.node_id===device.id).map(row=>String(row.location||'').split('·').map(s=>s.trim()).join(' / '));
    const roomIds=new Set([...linked.map(node=>String(node.room_id||'')),...rooms.filter(room=>historical.includes(paths.get(String(room.id)))).map(room=>String(room.id))].filter(Boolean));
-   return {id:device.id,name:device.aircon_name||device.name||device.id,aliases,roomIds};
+   return {id:device.id,name:device.name||device.aircon_name||'',aliases,roomIds};
   });
   const resolve=value=>{const matches=targets.filter(target=>target.aliases.has(key(value)));return matches.length===1?matches[0]:null;};
   const selectedRooms=new Set(targets.flatMap(target=>[...target.roomIds]));
@@ -79,9 +79,7 @@
    if(id&&ids.has(id)||event._local&&fingerprints.has(fingerprint))continue;if(id)ids.add(id);fingerprints.add(fingerprint);
    const message=text.includes('|||')?text.split('|||').slice(1).join('|||').trim():text;
    const actual=/(?:was|actual\s*[:=]?|recorded\s*[:=]?)\s*(-?\d+(?:\.\d+)?)\s*(°?\s*[CF])/i.exec(message);
-   const condition=/(?:went|is)\s+(above|below|equals?)\s+(-?\d+(?:\.\d+)?)\s*(°?\s*[CF])?/i.exec(message)||/\(Condition:\s*([^)]+)\)/i.exec(message);
-   const recordedCondition=condition?(condition.length>2?condition[1]+' '+condition[2]+(condition[3]||''):condition[1]):'Unavailable';
-   events.push({id:id||fingerprint,time,nodeId:device?.id||null,device:device?.name||'Room-level event (device not recorded)',roomId,location:paths.get(roomId)||'Location unavailable',ruleId:rule?.id||event.rule_id||'Historical rule unavailable',ruleName:rule?(rule.type==='temperature'?'Temperature rule ':'Rule ')+rule.id:'Historical temperature violation',type:type||'temperature',condition:recordedCondition,value:actual?Number(actual[1]):null,unit:actual?actual[2].replace(/\s/g,''):'Unavailable',recordedValue:actual?actual[1]+actual[2].replace(/\s/g,''):'Unavailable',message,dismissed:event.is_dismissed_from_inbox===true||String(event.content||'').startsWith('__INBOX_DISMISSED__|||'),archived:Boolean(event.archived)});
+   events.push({id:id||fingerprint,time,nodeId:device?.id||null,device:device?.name||'Room-level event (device not recorded)',roomId,location:paths.get(roomId)||'Location unavailable',ruleId:rule?.id||event.rule_id||'Historical rule unavailable',ruleName:rule?(rule.type==='temperature'?'Temperature rule ':'Rule ')+rule.id:'Historical temperature violation',type:type||'temperature',value:actual?Number(actual[1]):null,unit:actual?actual[2].replace(/\s/g,''):null,recordedValue:actual?actual[1]+actual[2].replace(/\s/g,''):null,message,dismissed:event.is_dismissed_from_inbox===true||String(event.content||'').startsWith('__INBOX_DISMISSED__|||'),archived:Boolean(event.archived)});
   }
   events.sort((a,b)=>Date.parse(b.time)-Date.parse(a.time));
   return {available:source.complete===true,reason:source.reason|| (source.complete?'Recorded Rules Management notifications and retained violation audit history.':'Rules Management cloud history is unavailable; retained local events may be incomplete.'),rules:scopedRules,events,rooms:ranks(events,'roomId','location'),ruleRanking:ranks(events,'ruleId','ruleName'),omitted};
@@ -95,7 +93,7 @@
    if(!result?.success||!result.data?.complete)throw Error(result?.error||'A complete Rules Management snapshot was not returned.');source=result.data;
   }catch(error){if(signal?.aborted)throw new DOMException('Export cancelled.','AbortError');source={complete:false,reason:error.message};}
   finally{clearTimeout(timer);signal?.removeEventListener('abort',cancel);}
-  try{source.audit=root.getStoredViolationAuditHistory?root.getStoredViolationAuditHistory():JSON.parse(root.localStorage?.getItem('ecoTrack_violation_audit_history')||root.localStorage?.getItem('ecoTrack_violationAuditHistory')||'[]');}catch(_){source.audit=[];}
+  try{source.audit=root.getStoredViolationAuditHistory?root.getStoredViolationAuditHistory():JSON.parse((root.EcoTrackAccountStorage || root.localStorage)?.getItem('ecoTrack_violation_audit_history')||(root.EcoTrackAccountStorage || root.localStorage)?.getItem('ecoTrack_violationAuditHistory')||'[]');}catch(_){source.audit=[];}
   return prepare(report,source);
  }
  const api=Object.freeze({fetchSource,prepare,forDevice,load});if(typeof module==='object'&&module.exports)module.exports=api;else root.EcoTrackReportRules=api;

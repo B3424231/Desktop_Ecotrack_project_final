@@ -37,6 +37,11 @@
   }
 
   const EcoTrackSkeletons = {
+    renderTemplateSkeleton(containerOrId, templateId) {
+      const el = getEl(containerOrId);
+      const template = document.getElementById(templateId);
+      if (el && template) el.replaceChildren(template.content.cloneNode(true));
+    },
     renderLoadingError(containerOrId, error, retry = () => window.location.reload()) {
       const el = getEl(containerOrId, false);
       if (!el) return;

@@ -1,131 +1,224 @@
 /* Compact desktop reports. Values come only from the selected monitoring snapshot. */
 (function(root){
  'use strict';
- const finite=Number.isFinite,numeric=value=>finite(value)?value:'—';
+ const finite=Number.isFinite,numeric=value=>finite(value)?value:null;
+ const cellValue=value=>typeof value==='string'&&/^(?:\s*|—|unavailable|unknown|not reported|not configured|not set|location unavailable|historical rule unavailable)$/i.test(value.trim())?null:value??null;
+ const hasValue=value=>cellValue(value)!==null;
+ const filledColumns=(head,rows)=>head.map((_,index)=>index).filter(index=>rows.some(row=>hasValue(row[index])));
+ const recordedSettings=row=>root.EcoTrackAirconState?.displaySettings(row.control_snapshot,row.observed_at);
  const fmt=(value,digits=2)=>finite(value)?value.toLocaleString('en-US',{minimumFractionDigits:digits,maximumFractionDigits:digits}):'—';
  const energyText=value=>fmt(value,finite(value)&&value!==0&&Math.abs(value)<1?4:2);
  const hours=value=>!finite(value)?'—':value>0&&value<1?'<1':fmt(value,0);
- const safe=value=>String(value??'—').replace(/₱/g,'PHP ').replace(/°/g,' deg ').replace(/[·•—–]/g,'-');
+ const safe=value=>String(cellValue(value)??'').replace(/₱/g,'PHP ').replace(/°/g,' deg ').replace(/[·•—–]/g,'-');
  const validDate=value=>value!=null&&value!==''&&finite(new Date(value).getTime());
  const stamp=value=>validDate(value)?new Date(value).toLocaleString('en-GB',{timeZone:'Asia/Singapore',day:'2-digit',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit',hour12:false}):'—';
- const excelDate=value=>validDate(value)?new Date(new Date(value).getTime()+8*3600000):'—';
+ const excelDate=value=>validDate(value)?new Date(new Date(value).getTime()+8*3600000):null;
  const parts=value=>String(value||'').split('·').map(part=>part.trim());
- const power=row=>row.ac_on===true?'Confirmed ON':row.ac_on===false?'Confirmed OFF':'Not reported';
  const temperatureReading=row=>finite(row.target_temperature_c)?row.target_temperature_c:null;
  function temperatureStats(rows){
   const values=rows.map(temperatureReading).filter(finite);
   return {count:values.length,mean:values.length?values.reduce((a,b)=>a+b,0)/values.length:null,min:values.length?values.reduce((a,b)=>Math.min(a,b),Infinity):null,max:values.length?values.reduce((a,b)=>Math.max(a,b),-Infinity):null};
  }
  function snapshot(report){
-  if(report.energy?.workspace&&report.energy.workspace!=='monitoring'||report.futureCost&&report.futureCost.source!=='sensor')throw new Error('AC Energy Forecast exports require AC monitoring data.');
+  if(report.energy?.workspace&&report.energy.workspace!=='monitoring'||report.futureCost&&!['sensor','controller'].includes(report.futureCost.source))throw new Error('AC Energy Forecast exports require AC monitoring data.');
   const energy=report.energy?.available&&finite(report.energy.energy_kwh)?report.energy:null,rate=finite(report.rate)&&report.rate>=0?report.rate:null;
-  const estimates=new Map((energy?.devices||[]).map(item=>[item.node_id,item])),registry=new Map((report.devices||[]).map(item=>[item.id,item])),groups=new Map();
-  report.rows.forEach((row,index)=>{if(!groups.has(row.node_id))groups.set(row.node_id,{id:row.node_id,readings:[],cells:report.values?.[index]||[]});groups.get(row.node_id).readings.push(row);});
+  const assignments=energy?.devices||[],estimates=new Map(),registry=new Map((report.devices||[]).map(item=>[item.id,item])),groups=new Map();
+  for(const item of assignments){
+   const previous=estimates.get(item.node_id);
+   estimates.set(item.node_id,previous?{...previous,
+    energy_kwh:finite(previous.energy_kwh)&&finite(item.energy_kwh)?previous.energy_kwh+item.energy_kwh:null,
+    estimated_seconds:finite(previous.estimated_seconds)&&finite(item.estimated_seconds)?previous.estimated_seconds+item.estimated_seconds:null
+   }:{...item});
+  }
+  report.rows.forEach(row=>{if(!groups.has(row.node_id))groups.set(row.node_id,{id:row.node_id,readings:[]});groups.get(row.node_id).readings.push(row);});
   const sensors=[...groups.values()].map(group=>{
    const readings=[...group.readings].sort((a,b)=>Date.parse(a.observed_at)-Date.parse(b.observed_at)),last=readings.at(-1),node=registry.get(group.id),estimate=estimates.get(group.id);
    const locations=[...new Set(readings.map(row=>row.location||''))],location=locations.length>1?'Multiple recorded locations':parts(last.location).filter(Boolean).join(' / ')||'Unassigned';
    const kwh=finite(estimate?.energy_kwh)&&estimate.energy_kwh>=0?estimate.energy_kwh:null,coverage=finite(estimate?.estimated_seconds)&&estimate.estimated_seconds>=0?estimate.estimated_seconds/3600:null;
-   return {id:group.id,displayId:node?.device_id||last.device_id||group.id,name:root.ecoDeviceDisplayName?.(node?.aircon_name||last.aircon_name||last.sensor_name||node?.name||group.cells[1]||group.id)||(node?.aircon_name||last.aircon_name||last.sensor_name||node?.name||group.cells[1]||group.id),
+   const name=node?.name||last.sensor_name||node?.aircon_name||last.aircon_name||'';
+   const powers=readings.map(row=>recordedSettings(row)?.power).filter(power=>typeof power==='boolean');
+   const on=powers.filter(Boolean).length;
+   return {id:group.id,name:root.ecoDeviceDisplayName?.(name)||name,
     location,readings,kwh,cost:kwh!==null&&rate!==null?kwh*rate:null,coverage,first:readings[0],last,
-    path:parts(last.location),locationChanged:locations.length>1,type:last.aircon_type||'—',registered:node?.created_at||null,status:last.connection_status||'—',
-    temperature:temperatureStats(readings),on:readings.filter(row=>row.ac_on===true).length,off:readings.filter(row=>row.ac_on===false).length,unknown:readings.filter(row=>typeof row.ac_on!=='boolean').length};
+    path:parts(last.location),locationChanged:locations.length>1,type:last.aircon_type,registered:node?.created_at||null,status:cellValue(last.connection_status),
+    temperature:temperatureStats(readings),on:powers.length?on:null,off:powers.length?powers.length-on:null};
   });
-  return {energy,rate,sensors,kwh:energy?.energy_kwh??null,cost:energy&&rate!==null?energy.energy_kwh*rate:null,
-   confirmed:(report.stats?.confirmed_power_coverage_unit_hours ??
-    (report.stats?.confirmed_state_count || report.stats?.confirmed_unit_hours))>0&&finite(report.stats.confirmed_unit_hours)?report.stats.confirmed_unit_hours:null,
-   unknown:report.rows.filter(row=>typeof row.ac_on!=='boolean').length,coverage:energy?.estimated_unit_hours??null};
+  return {energy,rate,sensors,assignments,kwh:energy?.energy_kwh??null,cost:energy&&rate!==null?energy.energy_kwh*rate:null,coverage:energy?.estimated_unit_hours??null};
+ }
+ function assignmentSection(data,nodeId){
+  return {key:'historical-ac-energy',title:'Historical AC Energy Allocation',head:['Historical AC','Controller','Energy (kWh)','Cost (PHP)','Coverage (hours)'],widths:[70,70,42,45,46],
+   rows:data.assignments.filter(row=>!nodeId||row.node_id===nodeId).map(row=>[row.aircon_name||row.aircon_id||null,row.sensor_name||row.node_id,
+    numeric(row.energy_kwh),finite(row.energy_kwh)&&data.rate!==null?row.energy_kwh*data.rate:null,finite(row.estimated_seconds)?row.estimated_seconds/3600:null]),
+   note:'Each row keeps the AC and controller recorded at the time. Reassigning a controller does not move earlier energy or cost to its new AC.'};
  }
  function ruleSections(report){
   const audit=report.ruleAudit||{available:false,reason:'Rules Management history was not loaded.',events:[],rules:[],rooms:[],ruleRanking:[]},events=audit.events||[],temperature=events.filter(event=>event.type==='temperature');
   const count=value=>audit.available?value:value?value+' recorded (partial)':'—';
   const most=ranking=>ranking?.length?ranking.filter(row=>row.count===ranking[0].count).map(row=>row.name+' ('+row.count+')').join('; '):audit.available?'No recorded temperature violations':'—';
   return [
-   {key:'rule-summary',title:'Rules Management Results',head:['Recorded compliance result','Selected report value'],widths:[92,181],rows:[['Recorded rule violations',count(events.length)],['Recorded temperature violations',count(temperature.length)],['Most violated temperature location',most(audit.rooms)],['Most violated temperature rule',most(audit.ruleRanking)],['History availability',audit.available?'Complete saved history snapshot':'Unavailable or incomplete'],['Source / limitations',audit.reason||'Saved Rules Management notifications and retained audit history.']],note:'Counts use recorded events within the selected dates, time filter and AC scope. Disabled rules and dismissed notifications retain their history. Live rule evaluation is not run during export.'},
-   {key:'configured-rules',title:'Applicable Saved Rules',head:['Rule ID','Type','Current condition','Enabled now','Duration (min)','Assigned location'],widths:[37,31,43,25,29,108],rows:(audit.rules||[]).map(rule=>[rule.id,rule.type,(rule.condition||'—')+' '+(rule.value??'—')+(rule.unit||''),rule.enabled?'Yes':'No',rule.duration??'—',rule.location]),note:'This table shows current saved configuration. Historical incident conditions below come from each saved event, and may differ after a rule is edited.'},
+   {key:'rule-summary',title:'Rules Management Results',head:['Recorded compliance result','Selected report value'],widths:[92,181],rows:[['Recorded rule violations',count(events.length)],['Recorded temperature violations',count(temperature.length)],['Most violated temperature location',most(audit.rooms)],['Most violated temperature rule',most(audit.ruleRanking)],['History availability',audit.available?'Complete saved history snapshot':'Partial saved history'],['Source / limitations','Saved Rules Management notifications and retained audit history.']],note:'Counts use recorded events within the selected dates, time filter and AC scope. Disabled rules and dismissed notifications retain their history. Live rule evaluation is not run during export.'},
+   {key:'configured-rules',title:'Applicable Saved Rules',head:['Rule ID','Type','Current condition','Enabled now','Duration (min)','Assigned location'],widths:[37,31,43,25,29,108],rows:(audit.rules||[]).map(rule=>[rule.id,rule.type,(rule.condition||'—')+' '+(rule.value??'—')+(rule.unit||''),rule.enabled?'Yes':'No',rule.duration??'—',rule.location]),note:'Current saved rules are shown here. The saved event details preserve the wording from the time of the violation.'},
    {key:'temperature-ranking',title:'Most Violated Temperature Locations',head:['Rank','Recorded location','Temperature violations'],widths:[23,205,45],rows:(audit.rooms||[]).slice(0,10).map((room,index)=>[index+1,room.name,room.count]),note:'Locations are ranked by the count of recorded temperature-rule violations, not by their highest measured temperature. Top ten locations are shown; complete events are provided in Excel.'},
-   {key:'rule-history',title:'Recent Recorded Rule Violations',head:['Event time (UTC+08:00)','AC device / attribution','Recorded location','Recorded condition','Recorded temperature','Saved event detail'],dates:[0],widths:[36,41,43,35,30,88],rows:events.slice(0,10).map(event=>[event.time,event.device,event.location,event.condition,event.recordedValue,event.message]),note:`Showing ${Math.min(10,events.length)} of ${events.length} available recorded violations. The Excel violation dataset contains every available event. Missing recorded temperatures stay unavailable; thresholds and live readings are not used as substitutes.`}
+   {key:'rule-history',title:'Recent Recorded Rule Violations',head:['Event time (UTC+08:00)','AC Controller Name','Recorded location','Recorded temperature','Saved event detail'],dates:[0],widths:[36,45,55,34,103],rows:events.slice(0,10).map(event=>[event.time,event.device,event.location,event.recordedValue,event.message]),note:'Showing '+Math.min(10,events.length)+' of '+events.length+' recorded violations. Excel contains the complete list.'}
   ];
  }
  function analysisSections(report,data){
-  const identity=sensor=>sensor.name+'\n'+sensor.displayId,rooms=new Map(),statuses=new Map();
+  const rooms=new Map(),statuses=new Map();
   for(const sensor of data.sensors){
    const path=sensor.locationChanged?['Multiple recorded locations','Unallocated','Unallocated']:sensor.path.map(value=>value||'Unassigned');
    while(path.length<3)path.push('Unassigned');
    const key=JSON.stringify(path);if(!rooms.has(key))rooms.set(key,{path,kwh:0,missing:0});const room=rooms.get(key);
    if(sensor.kwh===null||sensor.locationChanged)room.missing++;else room.kwh+=sensor.kwh;
-   statuses.set(sensor.status,(statuses.get(sensor.status)||0)+1);
+   if(sensor.status)statuses.set(sensor.status,(statuses.get(sensor.status)||0)+1);
   }
   const ranking=[...rooms.values()].sort((a,b)=>(b.missing?-1:b.kwh)-(a.missing?-1:a.kwh));
   const temperature=temperatureStats(report.rows);
+  const settingsRecorded=data.sensors.some(sensor=>sensor.on!==null);
   return [
-   {key:'directory',title:'AC Device Directory',head:['AC device / Device ID','Building','Floor','Room','AC type','Local registry date','Latest recorded status'],dates:[5],widths:[56,34,22,30,43,43,30],rows:data.sensors.map(sensor=>[identity(sensor),sensor.path[0]||'Unassigned',sensor.path[1]||'Unassigned',sensor.path[2]||'Unassigned',sensor.type,sensor.registered,sensor.status]),note:'Locations and connectivity come from the last selected reading. Multiple recorded locations are left unallocated in room energy rankings.'},
-   {key:'audit',title:'Installation Audit Availability',head:['Audit section','AC data availability'],widths:[75,198],rows:[['Verified installation history','Unavailable - this AC forecasting snapshot contains no linked installation events.']],note:'Unavailable installation history does not establish that no installations occurred.'},
+   {key:'directory',title:'AC Controller Directory',head:['AC Controller Name','Building','Floor','Room','AC type','Local registry date','Latest recorded status'],dates:[5],widths:[56,34,22,30,43,43,30],rows:data.sensors.map(sensor=>[sensor.name,sensor.path[0]||'Unassigned',sensor.path[1]||'Unassigned',sensor.path[2]||'Unassigned',sensor.type,sensor.registered,sensor.status]),note:'Locations and connectivity come from the last selected reading. Multiple recorded locations are left unallocated in room energy rankings.'},
    ...ruleSections(report),
-   {key:'readings',title:'Initial & Final AC Readings',head:['AC device / Device ID','Reading','Timestamp (UTC+08:00)','Recorded location','Temperature (C)','RSSI (dBm)','Physical power'],dates:[2],widths:[55,18,43,55,29,25,42],rows:data.sensors.flatMap(sensor=>[['First',sensor.first],['Last',sensor.last]].map(([label,row])=>[identity(sensor),label,row.observed_at,parts(row.location).join(' / ')||'Unassigned',temperatureReading(row),row.rssi_dbm,power(row)])),note:'First and last readings are selected independently for each AC device. Recorded feedback establishes physical power; commands and connectivity do not.'},
-   {key:'aggregation',title:'AC Measurement Aggregation',head:['AC device / Device ID','Readings','Mean temperature (C)','Min temperature (C)','Max temperature (C)','Confirmed ON','Confirmed OFF','Unconfirmed power'],widths:[62,23,31,31,31,31,31,33],rows:data.sensors.map(sensor=>[identity(sensor),sensor.readings.length,sensor.temperature.mean,sensor.temperature.min,sensor.temperature.max,sensor.on,sensor.off,sensor.unknown]),note:'Power columns count feedback readings. They are not continuous runtime or scheduled operating hours.'},
-   {key:'ranking',title:'Energy Consumption Ranking',head:['Rank','Building','Floor','Room','Energy (kWh)','Cost (PHP)','Coverage'],widths:[17,49,28,48,35,35,61],rows:ranking.map((room,index)=>[room.missing?'-':index+1,...room.path,room.missing?null:room.kwh,room.missing||data.rate===null?null:room.kwh*data.rate,room.missing?'Unavailable / incomplete allocation':'Available AC estimate']),note:'Rankings use the selected AC model intervals and saved reading locations. Missing estimates and changed locations are not converted into zero consumption.'},
-   {key:'status',title:'Recorded Power and AC Availability',head:['Recorded measure','Count','Unit'],widths:[135,55,83],rows:[['Confirmed ON feedback',data.sensors.reduce((sum,sensor)=>sum+sensor.on,0),'readings'],['Confirmed OFF feedback',data.sensors.reduce((sum,sensor)=>sum+sensor.off,0),'readings'],['Unconfirmed physical power',data.unknown,'readings'],...[...statuses].map(([status,count])=>['Latest recorded connectivity: '+status,count,'AC devices'])],note:'Connectivity is historical status from the final selected record, not a live availability check or evidence of AC power.'},
+   {key:'readings',title:'Initial & Final AC Readings',head:['AC Controller Name','Reading','Timestamp (UTC+08:00)','Recorded location','AC target setpoint (C)','RSSI (dBm)'],dates:[2],widths:[55,18,43,55,29,25],rows:data.sensors.flatMap(sensor=>[['First',sensor.first],['Last',sensor.last]].map(([label,row])=>[sensor.name,label,row.observed_at,parts(row.location).join(' / '),temperatureReading(row),row.rssi_dbm])),note:'First and last readings are selected for each AC controller.'},
+   {key:'aggregation',title:'AC Measurement Aggregation',head:['AC Controller Name','Readings','Mean temperature (C)','Min temperature (C)','Max temperature (C)','AC ON','AC OFF'],widths:[62,23,31,31,31,31,31],rows:data.sensors.map(sensor=>[sensor.name,sensor.readings.length,sensor.temperature.mean,sensor.temperature.min,sensor.temperature.max,sensor.on,sensor.off]),note:settingsRecorded?'AC ON and AC OFF count readings with the corresponding recorded Aircon Control setting.':'Temperature summaries use recorded AC target setpoints.'},
+   {key:'ranking',title:'Energy Consumption Ranking',head:['Rank','Building','Floor','Room','Energy (kWh)','Cost (PHP)','Coverage'],widths:[17,49,28,48,35,35,61],rows:ranking.map((room,index)=>[room.missing?null:index+1,...room.path,room.missing?null:room.kwh,room.missing||data.rate===null?null:room.kwh*data.rate,room.missing?null:'Covered AC estimate']),note:'Rankings use the selected AC model intervals and saved reading locations.'},
+   {key:'status',title:'Recorded AC Settings and Connectivity',head:['Recorded measure','Count','Unit'],widths:[135,55,83],rows:[['AC ON',settingsRecorded?data.sensors.reduce((sum,sensor)=>sum+sensor.on,0):null,'readings'],['AC OFF',settingsRecorded?data.sensors.reduce((sum,sensor)=>sum+sensor.off,0):null,'readings'],...[...statuses].map(([status,count])=>['Latest recorded connectivity: '+status,count,'AC controllers'])].filter(row=>hasValue(row[1])),note:'Connectivity comes from the final selected record.'},
    {key:'thermal',title:'Thermal Analysis',head:['Recorded measurement','Valid readings','Minimum','Mean','Maximum','Unit'],widths:[85,35,35,35,35,48],rows:[['Temperature',temperature.count,temperature.min,temperature.mean,temperature.max,'C']],note:'Temperature uses recorded AC target setpoints. Missing and invalid readings are excluded; historical readings are not overwritten.'},
-   {key:'model',title:'AC Predictive Analytics and Executive Summary',head:['Prediction metric','AC Energy Forecast value'],widths:[77,196],rows:[['Model',report.energy?.model==='extra_trees'?'Extra Trees':'Recorded AC energy estimate'],['Model inputs','Recorded target temperature, blower fan setting, operating mode and timestamps'],['Energy basis','Covered recorded AC control intervals'],['Estimated energy (kWh)',data.kwh],['Estimated cost (PHP)',data.cost],['Modeled interval coverage (unit-hours)',data.coverage],['Confirmed AC operation (unit-hours)',data.confirmed],['Previous-period energy','—'],['Selected readings / AC devices',report.rows.length+' readings / '+data.sensors.length+' devices'],['Estimate availability',report.energy?.reason||'Only covered intervals contribute to the experimental estimate.']],note:'Temperature values are recorded AC target setpoints. Reference energy estimates are not utility-meter readings. Future cost is conditional on the entered AC plan; recorded AC operation is reported separately.'}
+   {key:'model',title:'AC Predictive Analytics and Executive Summary',head:['Prediction metric','AC Energy Forecast value'],widths:[77,196],rows:[['Model',({extra_trees:'Extra Trees',random_forest:'Random Forest',xgboost:'XGBoost'})[report.energy?.model] || 'Recorded AC energy estimate'],['Model inputs','Recorded target temperature, blower fan setting, operating mode and timestamps'],['Energy basis','Covered recorded AC control intervals'],['Estimated energy (kWh)',data.kwh],['Estimated cost (PHP)',data.cost],['Modeled interval coverage (unit-hours)',data.coverage],['Selected readings / AC controllers',report.rows.length+' readings / '+data.sensors.length+' devices']],note:'Temperature values are recorded AC target setpoints. Future cost uses the entered AC plan.'},
+   assignmentSection(data)
   ];
  }
  function numberFormat(section,column,index){
   if(section.key==='device-profile'&&index===2)return column===1?'#,##0.0000':column===3?'#,##0.00':'#,##0';
   if(section.key==='intervals')return column===1?'#,##0.0000':column===2?'#,##0.00':column===3?'[>=1]0;[>0]"<1";0':'#,##0';
-  if(section.key==='readings')return column===4?'0.0':column===6?'0.000':'#,##0';
+  if(section.key==='readings')return column===4?'0.0':'#,##0';
   if(section.key==='aggregation')return column>=2&&column<=4?'0.0':'#,##0';
   if(section.key==='ranking')return column===4?'#,##0.0000':column===5?'#,##0.00':'#,##0';
   if(section.key==='thermal')return column>=2&&column<=4&&index===0?'0.0':'#,##0';
-  if(section.key==='model')return index===3?'#,##0.0000':index===4?'#,##0.00':index===5||index===6?'[>=1]0;[>0]"<1";0':'#,##0';
+  if(section.key==='model')return index===3?'#,##0.0000':index===4?'#,##0.00':index===5?'[>=1]0;[>0]"<1";0':'#,##0';
   return '#,##0';
  }
  function intervalSection(report,data){
   return {key:'intervals',title:'Energy and Cost by Interval',head:['Timestamp (UTC+08:00)','Energy (kWh)','Cost (PHP)','Coverage (unit-hours)','Estimate status'],dates:[0],widths:[60,42,42,45,84],rows:(data.energy?.points||[]).map(point=>{
    const kwh=finite(point.energy_kwh)&&point.energy_kwh>=0?point.energy_kwh:null;
    return [point.observed_at,kwh,kwh!==null&&data.rate!==null?kwh*data.rate:null,finite(point.estimated_seconds)&&point.estimated_seconds>=0?point.estimated_seconds/3600:null,kwh===null?'No covered AC estimate':'Covered AC model interval'];
-  }),note:'All returned AC energy intervals are included. Gaps remain unavailable; interval costs use the selected tariff.'};
+  }),note:'Interval costs use the selected tariff.'};
  }
  function excel(report){
   const data=snapshot(report),book=new root.ExcelJS.Workbook(),audit=report.ruleAudit||{available:false,rules:[],events:[]};
   book.creator='EcoTrack';book.created=report.generated;book.calcProperties.fullCalcOnLoad=true;
-  const ink='FF194D34',pale='FFF5F8F5',line='FFE0E7E2',muted='FF65796C',font={name:'Aptos',size:10,color:{argb:ink}},hourFormat='[>=1]0;[>0]"<1";0';
-  const deviceSheet=book.addWorksheet('AC Device Analysis'),intervals=book.addWorksheet('Energy Intervals'),violations=book.addWorksheet('Rule Violations'),settings=book.addWorksheet('Rule Settings'),plan=report.futureCost?book.addWorksheet('Future Plan'):null,logs=book.addWorksheet('AC Device Telemetry Logs');
-  function row(sheet,index,values,header=false){const r=sheet.getRow(index);r.values=values;r.height=header?40:28;r.eachCell({includeEmpty:true},cell=>{cell.font={...font,bold:header,color:{argb:header?'FFFFFFFF':ink}};cell.alignment={vertical:'middle',horizontal:header?'left':typeof cell.value==='number'||cell.value?.formula?'right':'left',wrapText:true,indent:1};cell.border={bottom:{style:'hair',color:{argb:line}}};if(header||index%2===0)cell.fill={type:'pattern',pattern:'solid',fgColor:{argb:header?ink:pale}};});return r;}
-  function begin(sheet,title,widths,headerRow=4){sheet.columns=widths.map(width=>({width}));sheet.mergeCells(2,1,2,widths.length);sheet.getCell('A2').value=title;sheet.getCell('A2').font={...font,bold:true,size:16};sheet.getRow(2).height=34;sheet.mergeCells(3,1,3,widths.length);sheet.getCell('A3').value=`${report.date} | ${report.scope} | ${report.time} | UTC+08:00`;sheet.getCell('A3').font={...font,size:9,color:{argb:muted}};sheet.getCell('A3').alignment={wrapText:true};sheet.getRow(3).height=28;sheet.views=[{state:'frozen',ySplit:headerRow,xSplit:2,showGridLines:false}];}
-  function finish(sheet,header,last){const end=String.fromCharCode(64+sheet.columns.length);sheet.autoFilter={from:`A${header}`,to:`${end}${Math.max(header,last)}`};sheet.pageSetup={orientation:'landscape',paperSize:9,fitToPage:true,fitToWidth:1,fitToHeight:0,printTitlesRow:`1:${header}`,printArea:`A1:${end}${Math.max(header+1,last)}`,margins:{left:.3,right:.3,top:.4,bottom:.4}};sheet.headerFooter.oddFooter='&LEcoTrack AC analysis&RPage &P of &N';}
-  function fit(sheet,index,values){sheet.getRow(index).height=Math.max(28,...values.map((value,column)=>String(value??'').split('\n').reduce((n,part)=>n+Math.max(1,Math.ceil(part.length/Math.max(12,sheet.columns[column].width-4))),0)*13+8));}
-  begin(deviceSheet,'AC Device Analysis',[34,25,43,14,19,19,21,18,18,18,18,18,20,24],7);
-  row(deviceSheet,4,['Tariff (PHP / kWh)',numeric(data.rate),null,'Utility provider',report.provider]);deviceSheet.getCell('B4').numFmt='0.00';
-  deviceSheet.mergeCells('A5:N5');deviceSheet.getCell('A5').value='Loaded event counts include saved history only. Rule data: '+(audit.available?'complete snapshot':audit.reason||'unavailable or partial')+'. Coverage hours retain numeric precision.';deviceSheet.getCell('A5').alignment={wrapText:true};deviceSheet.getRow(5).height=32;
-  row(deviceSheet,7,['AC Device ID','AC unit','Recorded location','Readings','Energy (kWh)','Cost (PHP)','Model coverage (h)','Mean temperature (C)','Min temperature (C)','Max temperature (C)','Confirmed ON samples','Confirmed OFF samples','Unconfirmed samples','Loaded temperature violations'],true);
-  const eventLast=Math.max(5,(audit.events||[]).length+4);
-  data.sensors.forEach((sensor,index)=>{const r=index+8;const values=[sensor.displayId,sensor.name,sensor.location,sensor.readings.length,numeric(sensor.kwh),sensor.cost===null?'—':{formula:`E${r}*$B$4`,result:sensor.cost},numeric(sensor.coverage),numeric(sensor.temperature.mean),numeric(sensor.temperature.min),numeric(sensor.temperature.max),sensor.on,sensor.off,sensor.unknown,{formula:`COUNTIFS('Rule Violations'!$B$5:$B$${eventLast},"${String(sensor.id).replace(/"/g,'""')}",'Rule Violations'!$F$5:$F$${eventLast},"temperature")`,result:(audit.events||[]).filter(event=>event.nodeId===sensor.id&&event.type==='temperature').length}];row(deviceSheet,r,values);for(const col of ['E'])deviceSheet.getCell(`${col}${r}`).numFmt='#,##0.0000';deviceSheet.getCell(`F${r}`).numFmt='#,##0.00';deviceSheet.getCell(`G${r}`).numFmt=hourFormat;for(const col of ['H','I','J'])deviceSheet.getCell(`${col}${r}`).numFmt='0.0';fit(deviceSheet,r,values);});
-  if(!data.sensors.length){row(deviceSheet,8,['No recorded AC observations in this selection.']);}
-  finish(deviceSheet,7,Math.max(8,7+data.sensors.length));
-  begin(intervals,'AC Energy Interval Data',[28,24,24,26,40]);row(intervals,4,['Timestamp (UTC+08:00)','Energy (kWh)','Cost (PHP)','Coverage (unit-hours)','Estimate status'],true);
-  const intervalRows=intervalSection(report,data).rows;
-  intervalRows.forEach((values,index)=>{const r=index+5;row(intervals,r,[excelDate(values[0]),numeric(values[1]),finite(values[2])?{formula:`B${r}*'AC Device Analysis'!$B$4`,result:values[2]}:'—',numeric(values[3]),values[4]]);intervals.getCell(`A${r}`).numFmt='mmm d, yyyy h:mm AM/PM';intervals.getCell(`B${r}`).numFmt='#,##0.0000';intervals.getCell(`C${r}`).numFmt='#,##0.00';intervals.getCell(`D${r}`).numFmt=hourFormat;});finish(intervals,4,intervalRows.length+4);
-  begin(violations,'Recorded Rule Violation Dataset',[28,35,25,43,25,20,27,21,14,72,18,16,37]);violations.getCell('A3').value+=audit.available?' | Complete Rules Management snapshot':' | Partial/unavailable cloud history; retained events only';
-  row(violations,4,['Event timestamp (UTC+08:00)','Monitoring ID','AC unit / attribution','Recorded location','Rule ID','Rule type','Recorded condition','Recorded temperature','Unit','Saved event message','Inbox dismissed','Archived locally','Event ID'],true);
-  (audit.events||[]).forEach((event,index)=>{const r=index+5,values=[excelDate(event.time),event.nodeId||'Unattributed room event',event.device,event.location,event.ruleId,event.type,event.condition,numeric(event.value),event.unit,event.message,Boolean(event.dismissed),Boolean(event.archived),String(event.id)];row(violations,r,values);violations.getCell(`A${r}`).numFmt='mmm d, yyyy h:mm:ss AM/PM';violations.getCell(`H${r}`).numFmt='0.0';fit(violations,r,values);});finish(violations,4,4+(audit.events||[]).length);
-  begin(settings,'Saved Rule Settings Dataset',[28,20,20,16,14,17,22,22,22,22,22,45,48]);row(settings,4,['Rule ID','Rule type','Comparator','Value','Unit','Enabled now','Duration (min)','Start date','End date','Start time','End time','Assigned location','Target monitoring IDs'],true);
-  (audit.rules||[]).forEach((rule,index)=>{const r=index+5,value=rule.value===null||rule.value===''?null:Number(rule.value),values=[String(rule.id),rule.type,rule.condition,numeric(value),rule.unit||'—',Boolean(rule.enabled),rule.duration??'—',rule.start_date?new Date(rule.start_date+'T00:00:00Z'):'Not set',rule.end_date?new Date(rule.end_date+'T00:00:00Z'):'Not set',rule.start_time||'Not set',rule.end_time||'Not set',rule.location,(rule.deviceIds||[]).join(', ')];row(settings,r,values);for(const col of ['H','I'])settings.getCell(`${col}${r}`).numFmt='mmm d, yyyy';fit(settings,r,values);});finish(settings,4,4+(audit.rules||[]).length);
-  if(plan){const future=report.futureCost;begin(plan,'AC Future Plan Calculation Data',[23,35,28,22,26,25,24,40],7);row(plan,4,['Tariff (PHP / kWh)',numeric(future.tariff)]);if(finite(future.tariff)&&future.tariff===data.rate)plan.getCell('B4').value={formula:"'AC Device Analysis'!$B$4",result:future.tariff};plan.getCell('B4').numFmt='0.00';plan.mergeCells('A5:H5');plan.getCell('A5').value='Conditional AC history-based plan. These rows are separate from recorded telemetry. Missing historical rates stay unavailable.';plan.getCell('A5').alignment={wrapText:true};plan.getRow(5).height=32;row(plan,7,['Planned date','AC reference ID','AC unit','Planned hours','Historical kWh per hour','Planned energy (kWh)','Planned cost (PHP)','Rate availability'],true);let r=8;
-   for(const day of future.rows||[])for(const device of future.devices||[]){const kwh=day.hours===0?0:finite(device.rate)?device.rate*day.hours:null,cost=kwh!==null&&finite(future.tariff)?kwh*future.tariff:null;row(plan,r,[new Date(day.date+'T00:00:00Z'),String(device.id),device.name,day.hours,numeric(device.rate),kwh===null?'—':finite(device.rate)?{formula:`D${r}*E${r}`,result:kwh}:0,cost===null?'—':{formula:`F${r}*$B$4`,result:cost},device.reason||'Covered AC history']);plan.getCell(`A${r}`).numFmt='mmm d, yyyy';plan.getCell(`D${r}`).numFmt=hourFormat;for(const col of ['E','F'])plan.getCell(`${col}${r}`).numFmt='#,##0.0000';plan.getCell(`G${r}`).numFmt='#,##0.00';r++;}finish(plan,7,r-1);
+  const ink='FF194D34',pale='FFF5F8F5',line='FFE0E7E2',muted='FF65796C',font={name:'Aptos',size:10,color:{argb:ink}};
+  const hourFormat='[>=1]0;[>0]"<1";0',dateFormat='mmm d, yyyy',stampFormat=dateFormat+' h:mm:ss AM/PM';
+  const deviceSheet=book.addWorksheet('AC Controller Analysis'),intervals=book.addWorksheet('Energy Intervals'),violations=book.addWorksheet('Rule Violations'),settings=book.addWorksheet('Rule Settings'),plan=report.futureCost?book.addWorksheet('Future Plan'):null,logs=book.addWorksheet('AC Controller Telemetry Logs');
+  function writeRow(sheet,index,values,header=false){
+   const row=sheet.getRow(index);
+   row.values=values.map(cellValue);
+   row.height=header?40:28;
+   row.eachCell({includeEmpty:true},cell=>{
+    cell.font={...font,bold:header,color:{argb:header?'FFFFFFFF':ink}};
+    cell.alignment={vertical:'middle',horizontal:header?'left':typeof cell.value==='number'||cell.value?.formula?'right':'left',wrapText:true,indent:1};
+    cell.border={bottom:{style:'hair',color:{argb:line}}};
+    if(header||index%2===0)cell.fill={type:'pattern',pattern:'solid',fgColor:{argb:header?ink:pale}};
+   });
+   if(!header)row.height=Math.max(28,...values.map((value,column)=>{
+    const display=value?.formula?value.result:value;
+    return String(display??'').split('\n').reduce((height,part)=>height+Math.max(1,Math.ceil(part.length/Math.max(12,sheet.columns[column].width-4))),0)*13+8;
+   }));
+   return row;
   }
-  const columns=report.headings.map((label,index)=>({label,index})).filter(({label})=>label!=='Battery (V)'&&!/^Airflow(?: (?:pressure|indicator))? \((?:RPM|%)\)$/i.test(label));
-  const widths={'Timestamp (UTC+08:00)':25,'AC Device Name':27,Building:22,Floor:14,Room:19,
-   'Attached Aircon Type':26,'AC State':20,'Blower Fan Speed':22,'RSSI (dBm)':15,'Recorded Status':22};
-  begin(logs,'Complete Recorded AC Device Telemetry',columns.map(({label})=>widths[label]??20));row(logs,4,columns.map(({label})=>label),true);
-  report.values.forEach((values,index)=>{const r=index+5;
-   const cells=columns.map(({index:column})=>column===0?excelDate(report.rows[index].observed_at):values[column]);
-   row(logs,r,cells);logs.getCell(`A${r}`).numFmt='mmm d, yyyy h:mm:ss AM/PM';
-   for(const [i,{label}] of columns.entries()){
-    if(label.startsWith('Temperature'))logs.getCell(r,i+1).numFmt='0.000';
-    if(label==='RSSI (dBm)')logs.getCell(r,i+1).numFmt='0';
+  function writeTable(sheet,{title,fields,records,header=4,metadata=[],formulas={}}){
+   const rows=records.filter(row=>row.some(hasValue));
+   const columns=filledColumns(fields,rows);
+   const widthCount=Math.max(columns.length,...metadata.map(([,values])=>values.length),1);
+   sheet.columns=Array.from({length:widthCount},(_,index)=>({width:fields[columns[index]]?.[1]??32}));
+   if(widthCount>1){sheet.mergeCells(2,1,2,widthCount);sheet.mergeCells(3,1,3,widthCount);}
+   sheet.getCell('A2').value=title;sheet.getCell('A2').font={...font,bold:true,size:16};sheet.getRow(2).height=34;
+   sheet.getCell('A3').value=[report.date,report.scope,report.time,'UTC+08:00'].filter(hasValue).join(' | ');
+   sheet.getCell('A3').font={...font,size:9,color:{argb:muted}};sheet.getCell('A3').alignment={wrapText:true};sheet.getRow(3).height=28;
+   for(const [index,values] of metadata)writeRow(sheet,index,values);
+   const address=column=>columns.includes(column)?String.fromCharCode(65+columns.indexOf(column)):null;
+   if(!columns.length){writeRow(sheet,header,['No recorded AC data in this selection.']);return {address,last:header};}
+   sheet.views=[{state:'frozen',ySplit:header,xSplit:Math.min(2,columns.length),showGridLines:false}];
+   writeRow(sheet,header,columns.map(column=>fields[column][0]),true);
+   rows.forEach((values,index)=>{
+    const indexInSheet=header+1+index;
+    const row=writeRow(sheet,indexInSheet,columns.map(column=>{
+     const value=cellValue(values[column]);
+     if(value===null||!formulas[column])return value;
+     const formula=formulas[column](address,indexInSheet,values);
+     return formula?{formula,result:value}:value;
+    }));
+    columns.forEach((column,index)=>{if(fields[column][2])row.getCell(index+1).numFmt=fields[column][2];});
+   });
+   const last=header+rows.length,end=String.fromCharCode(64+columns.length);
+   sheet.autoFilter={from:'A'+header,to:end+last};
+   sheet.pageSetup={orientation:'landscape',paperSize:9,fitToPage:true,fitToWidth:1,fitToHeight:0,printTitlesRow:'1:'+header,printArea:'A1:'+String.fromCharCode(64+widthCount)+last,margins:{left:.3,right:.3,top:.4,bottom:.4}};
+   sheet.headerFooter.oddFooter='&LEcoTrack AC analysis&RPage &P of &N';
+   return {address,last};
+  }
+  const events=audit.events||[];
+  const violationTable=writeTable(violations,{title:'Recorded Rule Violation Dataset',
+   fields:[['Event timestamp (UTC+08:00)',28,stampFormat],['Monitoring ID',35],['AC Controller Name',28],['Recorded location',43],['Rule ID',25],['Rule type',20],['Recorded temperature',21,'0.0'],['Unit',14],['Saved event message',72],['Inbox dismissed',18],['Archived locally',16],['Event ID',37]],
+   records:events.map(event=>[excelDate(event.time),event.nodeId,event.device,event.location,event.ruleId,event.type,numeric(event.value),event.unit,event.message,Boolean(event.dismissed),Boolean(event.archived),String(event.id)])});
+  if(!audit.available)violations.getCell('A3').value+=' | Retained events only';
+  const eventId=violationTable.address(1),eventType=violationTable.address(5);
+  const deviceRows=data.sensors.map(sensor=>{
+   const count=events.filter(event=>event.nodeId===sensor.id&&event.type==='temperature').length;
+   return [sensor.name,sensor.location,sensor.readings.length,sensor.kwh,sensor.cost,sensor.coverage,sensor.temperature.mean,sensor.temperature.min,sensor.temperature.max,sensor.on,sensor.off,audit.available||count?count:null];
+  });
+  const metadata=[];
+  if(data.rate!==null)metadata.push([4,['Tariff (PHP / kWh)',data.rate]]);
+  if(hasValue(report.provider))metadata.push([5,['Utility provider',report.provider]]);
+  writeTable(deviceSheet,{title:'AC Controller Analysis',header:7,metadata,
+   fields:[['AC Controller Name',34],['Recorded location',43],['Readings',14],['Energy (kWh)',19,'#,##0.0000'],['Cost (PHP)',19,'#,##0.00'],['Model coverage (h)',21,hourFormat],['Mean temperature (C)',18,'0.0'],['Min temperature (C)',18,'0.0'],['Max temperature (C)',18,'0.0'],['AC ON',18],['AC OFF',18],['Loaded temperature violations',24]],
+   records:deviceRows,formulas:{
+    4:(address,index)=>address(3)+index+'*$B$4',
+    11:(_,index)=>{
+     if(!eventId||!eventType)return null;
+     const sensor=data.sensors[index-8];
+     const range=letter=>"'Rule Violations'!$"+letter+"$5:$"+letter+"$"+violationTable.last;
+     return 'COUNTIFS('+range(eventId)+',"'+String(sensor.id).replace(/"/g,'""')+'",'+range(eventType)+',"temperature")';
+    }
+   }});
+  if(data.rate!==null)deviceSheet.getCell('B4').numFmt='0.00';
+  const reassigned=data.assignments.some(row=>row.aircon_id&&data.assignments.some(other=>other.node_id===row.node_id&&other.aircon_id&&other.aircon_id!==row.aircon_id));
+  if(reassigned)writeTable(book.addWorksheet('Historical AC Allocation'),{title:'Historical AC Energy Allocation',header:7,
+   metadata:data.rate===null?[]:[[4,['Tariff (PHP / kWh)',data.rate]]],
+   fields:[['Historical AC',35],['Controller',35],['Energy (kWh)',22,'#,##0.0000'],['Cost (PHP)',22,'#,##0.00'],['Coverage (hours)',22,hourFormat]],
+   records:assignmentSection(data).rows,formulas:{3:(address,index)=>address(2)+index+'*$B$4'}});
+  writeTable(intervals,{title:'AC Energy Interval Data',
+   fields:[['Timestamp (UTC+08:00)',28,stampFormat],['Energy (kWh)',24,'#,##0.0000'],['Cost (PHP)',24,'#,##0.00'],['Coverage (unit-hours)',26,hourFormat],['Estimate status',40]],
+   records:intervalSection(report,data).rows.map(values=>[excelDate(values[0]),...values.slice(1)]),
+   formulas:{2:(address,index)=>address(1)+index+"*'AC Controller Analysis'!$B$4"}});
+  writeTable(settings,{title:'Saved Rule Settings Dataset',
+   fields:[['Rule ID',28],['Rule type',20],['Comparator',20],['Value',16],['Unit',14],['Enabled now',17],['Duration (min)',22],['Start date',22,dateFormat],['End date',22,dateFormat],['Start time',22],['End time',22],['Assigned location',45],['Target monitoring IDs',48]],
+   records:(audit.rules||[]).map(rule=>[String(rule.id),rule.type,rule.condition,hasValue(rule.value)?numeric(Number(rule.value)):null,rule.unit,Boolean(rule.enabled),rule.duration,rule.start_date?new Date(rule.start_date+'T00:00:00Z'):null,rule.end_date?new Date(rule.end_date+'T00:00:00Z'):null,rule.start_time,rule.end_time,rule.location,(rule.deviceIds||[]).join(', ')])});
+  if(plan){
+   const future=report.futureCost,planRows=[];
+   for(const day of future.rows||[])for(const device of future.devices||[]){
+    const kwh=day.hours===0?0:finite(device.rate)?device.rate*day.hours:null;
+    const cost=kwh!==null&&finite(future.tariff)?kwh*future.tariff:null;
+    planRows.push([new Date(day.date+'T00:00:00Z'),device.name,day.hours,numeric(device.rate),kwh,cost,finite(device.rate)?(future.source==='controller'?'AC control-model estimate':'Covered AC history'):null]);
    }
-   fit(logs,r,cells);
-  });if(!report.rows.length)row(logs,5,['No recorded AC device observations in this selection.']);finish(logs,4,report.rows.length+4);
+   const planTariff=finite(future.tariff)?future.tariff:null;
+   const planMetadata=planTariff===null?[]:[[4,['Tariff (PHP / kWh)',planTariff===data.rate?{formula:"'AC Controller Analysis'!$B$4",result:planTariff}:planTariff]]];
+   writeTable(plan,{title:'AC Future Plan Calculation Data',header:7,metadata:planMetadata,
+    fields:[['Planned date',23,dateFormat],['AC Controller Name',28],['Planned hours',22,hourFormat],[future.source==='controller'?'Estimated kWh per planned hour':'Historical kWh per hour',26,'#,##0.0000'],['Planned energy (kWh)',25,'#,##0.0000'],['Planned cost (PHP)',24,'#,##0.00'],['Rate coverage',40]],
+    records:planRows,formulas:{4:(address,index,values)=>finite(values[3])?address(2)+index+'*'+address(3)+index:null,5:(address,index)=>address(4)+index+'*$B$4'}});
+   if(planTariff!==null)plan.getCell('B4').numFmt='0.00';
+  }
+  const logRows=report.eventRows??report.rows,logValues=report.eventValues??report.values;
+  const registeredNames=new Map((report.devices||[]).map(device=>[device.id,device.name]));
+  const selected=report.headings.map((label,index)=>({label,index})).filter(({label})=>label!=='Battery (V)'&&!/^Airflow(?: (?:pressure|indicator))? \((?:RPM|%)\)$/i.test(label));
+  const widths={'Timestamp (UTC+08:00)':25,'AC Controller Name':27,Building:22,Floor:14,Room:19,
+   'Attached Aircon Type':26,'AC State':20,'Blower Fan Speed':22,'RSSI (dBm)':15,'Recorded Status':22};
+  writeTable(logs,{title:report.eventRows?'Recorded Aircon Control Settings':'Complete Recorded AC Controller Telemetry',
+   fields:selected.map(({label,index})=>[label,widths[label]??20,index===0?stampFormat:label.startsWith('Temperature')?'0.000':label==='RSSI (dBm)'?'0':null]),
+   records:logRows.map((row,index)=>selected.map(({label,index:column})=>{
+    if(column===0)return excelDate(row.observed_at);
+    if(label==='AC State'&&!report.eventRows)return recordedSettings(row)?.modeLabel;
+    const name=label==='AC Controller Name'?cellValue(registeredNames.get(row.node_id)):null;
+    if(name!==null)return root.ecoDeviceDisplayName?.(name)||name;
+    return logValues?.[index]?.[column];
+   }))});
   return book;
  }
 
@@ -149,24 +242,34 @@
   function note(value){doc.setFont('helvetica','normal');doc.setFontSize(7);const lines=doc.splitTextToSize(safe(value),C);if(y+lines.length*3.4>H-19){page(pageTitle+' (continued)');}text(lines,M,y,7,false,muted);y+=lines.length*3.4+7;}
   function display(section,value,column,index){
    if((section.dates||[]).includes(column))return stamp(value);
-   if(!finite(value))return value??'—';
+   if(!finite(value))return cellValue(value)??'';
    const format=numberFormat(section,column,index);if(format.includes('<1'))return hours(value);
    return fmt(value,format.includes('0.0000')?4:format.includes('0.000')?3:format.includes('0.00')?2:format.includes('0.0')?1:0);
   }
   function table(section,showTitle=true){
-   const widths=section.widths||section.head.map(()=>1),sum=widths.reduce((a,b)=>a+b,0),columnStyles=Object.fromEntries(widths.map((width,index)=>[index,{cellWidth:C*width/sum}]));
+   const pairs=section.key==='model'||section.key==='rule-summary';
+   const records=section.rows.map((row,index)=>({row,index})).filter(({row})=>pairs?hasValue(row[1]):row.some(hasValue));
+   const columns=filledColumns(section.head,records.map(({row})=>row));
+   if(!columns.length){
+    if(showTitle){text(section.title,M,y,10,true);y+=6;}
+    note('No AC records in this selection.');
+    return;
+   }
+   const head=columns.map(index=>section.head[index]);
+   const widths=columns.map(index=>section.widths?.[index]||1),sum=widths.reduce((a,b)=>a+b,0);
+   const columnStyles=Object.fromEntries(widths.map((width,index)=>[index,{cellWidth:C*width/sum}]));
+   const rows=records.map(({row,index})=>columns.map(column=>display(section,row[column],column,index)));
    let required=35;
-   if(section.rows.length<=3){
+   if(rows.length<=3){
     const fontSize=section.head.length>6?7.3:8,padding=section.key==='intervals'?2:2.4;
     doc.setFont('helvetica','normal');doc.setFontSize(fontSize);
     const height=values=>Math.max(...values.map((value,column)=>doc.splitTextToSize(safe(value),Math.max(8,columnStyles[column].cellWidth-padding*2)).length))*fontSize*.41+padding*2;
-    required=height(section.head)+(section.rows.length?section.rows.reduce((total,values,index)=>total+height(values.map((value,column)=>display(section,value,column,index))),0):9);
+    required=height(head)+rows.reduce((total,values)=>total+height(values),0);
     doc.setFontSize(7);required+=doc.splitTextToSize(safe(section.note),C).length*3+13;
    }
    if(y+required>H-19)page(section.title);else if(showTitle){text(section.title,M,y,10,true);y+=6;}
-   if(section.key==='intervals'){columnStyles[1].halign='right';columnStyles[2].halign='right';columnStyles[3].halign='right';}
-   const rows=section.rows.length?section.rows.map((values,index)=>values.map((value,column)=>display(section,value,column,index))):[[{content:'No AC records in this selection.',colSpan:section.head.length}]];
-   doc.autoTable({startY:y,margin:{left:M,right:M,top:32,bottom:20},head:[section.head.map(safe)],body:rows,foot:[[{content:safe(section.note),colSpan:section.head.length}]],showFoot:'lastPage',footStyles:{fontStyle:'normal',fontSize:7,fillColor:[255,255,255],textColor:muted,cellPadding:{top:4,right:0,bottom:2,left:0}},theme:'striped',rowPageBreak:'avoid',styles:{font:'helvetica',fontSize:section.head.length>6?7.3:8,cellPadding:section.key==='intervals'?2:2.4,overflow:'linebreak',valign:'middle',textColor:ink},columnStyles,headStyles:{fillColor:ink,textColor:[255,255,255],fontStyle:'bold'},alternateRowStyles:{fillColor:[245,248,245]},didDrawPage(hook){if(hook.pageNumber>1)header(section.title+' (continued)');}});
+   if(section.key==='intervals')columns.forEach((column,index)=>{if(column>=1&&column<=3)columnStyles[index].halign='right';});
+   doc.autoTable({startY:y,margin:{left:M,right:M,top:32,bottom:20},head:[head.map(safe)],body:rows.map(values=>values.map(safe)),foot:[[{content:safe(section.note),colSpan:head.length}]],showFoot:'lastPage',footStyles:{fontStyle:'normal',fontSize:7,fillColor:[255,255,255],textColor:muted,cellPadding:{top:4,right:0,bottom:2,left:0}},theme:'striped',rowPageBreak:'avoid',styles:{font:'helvetica',fontSize:section.head.length>6?7.3:8,cellPadding:section.key==='intervals'?2:2.4,overflow:'linebreak',valign:'middle',textColor:ink},columnStyles,headStyles:{fillColor:ink,textColor:[255,255,255],fontStyle:'bold'},alternateRowStyles:{fillColor:[245,248,245]},didDrawPage(hook){if(hook.pageNumber>1)header(section.title+' (continued)');}});
    y=doc.lastAutoTable.finalY+7;
   }
   function profile(title,items,unit,color){
@@ -177,34 +280,34 @@
    const position=value=>top+height-(value-min)/(upper-min)*height;
    for(let tick=0;tick<=3;tick++){const value=min+(upper-min)*tick/3,py=position(value);doc.setDrawColor(...line);doc.setLineWidth(.2);doc.line(x,py,x+width,py);text(fmt(value,upper<1?3:1),x-2,py+1,6,false,muted,{align:'right'});}
    const step=width/items.length,barW=Math.min(12,step*.55);
-   items.forEach((item,index)=>{const cx=x+step*(index+.5);text(item.label,cx,top+height+5,items.length>9?5.5:6.5,false,muted,{align:'center'});if(!finite(item.value)){text('n/a',cx,top+height-2,6,false,muted,{align:'center'});return;}const py=position(item.value),zero=position(0);doc.setFillColor(...color);if(item.value===0)doc.circle(cx,zero,.5,'F');else doc.rect(cx-barW/2,Math.min(py,zero),barW,Math.abs(zero-py),'F');text(fmt(item.value,unit==='kWh'&&Math.abs(item.value)<1?4:unit==='%'?0:unit==='C'?1:2),cx,Math.max(top-1,Math.min(py,zero)-2),6,false,ink,{align:'center'});});y+=52;
+   items.forEach((item,index)=>{const cx=x+step*(index+.5);text(item.label,cx,top+height+5,items.length>9?5.5:6.5,false,muted,{align:'center'});if(!finite(item.value))return;const py=position(item.value),zero=position(0);doc.setFillColor(...color);if(item.value===0)doc.circle(cx,zero,.5,'F');else doc.rect(cx-barW/2,Math.min(py,zero),barW,Math.abs(zero-py),'F');text(fmt(item.value,unit==='kWh'&&Math.abs(item.value)<1?4:unit==='%'?0:unit==='C'?1:2),cx,Math.max(top-1,Math.min(py,zero)-2),6,false,ink,{align:'center'});});y+=52;
   }
   const sections=new Map(analysisSections(report,data).map(section=>[section.key,section]));
-  page('AC Device Directory');table(sections.get('directory'),false);table(sections.get('audit'));
+  page('AC Controller Directory');table(sections.get('directory'),false);
   const rulesPage=doc.internal.getNumberOfPages();
   page('Rules Management Results');for(const key of ['rule-summary','configured-rules','temperature-ranking','rule-history'])table(sections.get(key),key!=='rule-summary');
   page('Initial & Final AC Readings');table(sections.get('readings'),false);table(sections.get('aggregation'));
   page('AC Energy Ranking and Interval Audit');table(sections.get('ranking'));const intervals=intervalSection(report,data),summarized=buckets(report,data.energy?.points).items;table({...intervals,dates:[],head:['Local interval','Energy (kWh)','Cost (PHP)','Coverage'],widths:[60,50,50,113],rows:summarized.map(item=>[item.label,item.value,finite(item.value)&&data.rate!==null?item.value*data.rate:null,item.partial?'Partial AC estimate':item.value===null?'—':'Covered AC intervals']),note:'This PDF summarizes local hourly/daily intervals. Complete native timestamps, interval values, coverage and calculation formulas are supplied in Excel.'});
-  page('AC Energy & Utility Cost Analytics');const energy=buckets(report,data.energy?.points).items;profile('Estimated AC Energy Profile',energy,'kWh',green);profile('Estimated AC Electricity Cost Profile',energy.map(item=>({...item,value:finite(item.value)&&data.rate!==null?item.value*data.rate:null})),'PHP',[185,112,25]);note('Gaps remain unavailable. Cost uses AC estimated energy multiplied by the selected electricity tariff. Previous-period energy remains unavailable.');
+  page('AC Energy & Utility Cost Analytics');const energy=buckets(report,data.energy?.points).items;profile('Estimated AC Energy Profile',energy,'kWh',green);note('Cost uses AC estimated energy multiplied by the selected electricity tariff.');
   page('Visual Analytics - AC Measurements');
   const groups=new Map(),daily=report.period==='daily';
   for(const row of report.rows){if(!validDate(row.observed_at))continue;const local=new Date(Date.parse(row.observed_at)+8*3600000).toISOString(),key=local.slice(0,daily?13:10);if(!groups.has(key))groups.set(key,{key,sum:0,count:0});const item=groups.get(key),value=temperatureReading(row);if(value!==null){item.sum+=value;item.count++;}}
   const ordered=[...groups.values()].sort((a,b)=>a.key.localeCompare(b.key)),step=Math.max(1,Math.ceil(ordered.length/12)),items=[];
   for(let i=0;i<ordered.length;i+=step){const group=ordered.slice(i,i+step),count=group.reduce((sum,item)=>sum+item.count,0),label=item=>daily?item.key.slice(11)+':00':item.key.slice(5);items.push({label:group.length===1?label(group[0]):label(group[0])+'-'+label(group.at(-1)),value:count?group.reduce((sum,item)=>sum+item.sum,0)/count:null});}
-  profile('Recorded Temperature Trend',items,'C',green);
+  profile('AC target setpoint (C)',items,'C',green);
   note('Temperature profiles show recorded AC target setpoints by local hour/day. Aggregated intervals retain their original dates; missing measurements are not interpolated.');
   page('AC Thermal and Power Analysis');table(sections.get('thermal'),false);table(sections.get('status'));
-  page('AC Predictive Analytics and Executive Summary');table(sections.get('model'),false);
+  page('AC Predictive Analytics and Executive Summary');table(sections.get('model'),false);table(sections.get('historical-ac-energy'));
   const deviceMap=new Map((report.devices||[]).map(device=>[device.id,device]));for(const sensor of data.sensors)if(!deviceMap.has(sensor.id))deviceMap.set(sensor.id,{id:sensor.id,name:sensor.name});
   const devicePages=[];
   for(const device of deviceMap.values()){
-   const sensor=data.sensors.find(item=>item.id===device.id),name=sensor?.name||device.aircon_name||device.name||device.id,identity=sensor?.displayId||device.device_id||device.id;
-   page('Individual AC Device Report');devicePages.push({id:device.id,name,page:doc.internal.getNumberOfPages()});
-   table({key:'device-profile',title:name,head:['Device measure','Selected AC value','Device measure','Selected AC value'],widths:[46,91,46,90],rows:[['AC unit',name,'AC Device ID',identity],['Recorded location',sensor?.location||device.location||'No recorded location','Selected readings',sensor?.readings.length||0],['Estimated energy (kWh)',sensor?.kwh??null,'Estimated cost (PHP)',sensor?.cost??null],['Model coverage (hours)',finite(sensor?.coverage)?hours(sensor.coverage):'—','Latest recorded connectivity',sensor?.status||'—'],['Mean temperature (C)',finite(sensor?.temperature.mean)?fmt(sensor.temperature.mean,1):'—','',''],['Confirmed ON / OFF samples',sensor?sensor.on+' / '+sensor.off:'—','Unconfirmed samples',sensor?.unknown??'—']],note:'Only this AC device contributes to these values. Recorded feedback counts are observations, not continuous runtime.'},false);
-   const readings=sections.get('readings');table({...readings,title:'Device First and Last Readings',rows:readings.rows.filter(row=>row[0]===name+'\n'+identity)});
-   const audit=root.EcoTrackReportRules?.forDevice(report.ruleAudit,device.id)||{available:false,events:[],rules:[],rooms:[],ruleRanking:[],reason:'Device rule attribution unavailable.'};
+   const sensor=data.sensors.find(item=>item.id===device.id),name=sensor?.name||device.name||device.aircon_name||'';
+   page('Individual AC Controller Report');devicePages.push({id:device.id,name,page:doc.internal.getNumberOfPages()});
+   table({key:'device-profile',title:name,head:['Device measure','Selected AC value','Device measure','Selected AC value'],widths:[46,91,46,90],rows:[['AC Controller Name',name,'',''],['Recorded location',sensor?.location||device.location||'No recorded location','Selected readings',sensor?.readings.length||0],['Estimated energy (kWh)',sensor?.kwh??null,'Estimated cost (PHP)',sensor?.cost??null],['Model coverage (hours)',finite(sensor?.coverage)?hours(sensor.coverage):'—','Latest recorded connectivity',sensor?.status||'—'],['Mean temperature (C)',finite(sensor?.temperature.mean)?fmt(sensor.temperature.mean,1):'—','',''],[sensor?.on==null?'':'AC ON',sensor?.on,sensor?.off==null?'':'AC OFF',sensor?.off]].map(row=>row.map((value,index)=>index%2===0&&!hasValue(row[index+1])?'':value)),note:'This page shows recorded settings and readings for the selected AC controller.'});
+   if(data.assignments.filter(row=>row.node_id===device.id).length>1)table(assignmentSection(data,device.id));
+   const audit=root.EcoTrackReportRules?.forDevice(report.ruleAudit,device.id)||{available:false,events:[],rules:[],rooms:[],ruleRanking:[],reason:'Device rule attribution is missing.'};
    if(audit.events.length){const history=ruleSections({...report,ruleAudit:audit}).find(section=>section.key==='rule-history');table({...history,title:'Recorded Violations for This Device',rows:history.rows.slice(0,5),note:`${audit.events.length} available violations are explicitly linked to this device; showing up to five recent records. Room-only events remain in the combined report and are not assigned to an individual AC. `+(audit.available?'':audit.reason||'Cloud history is incomplete.')});}
-   else note(audit.available?'No recorded violations are explicitly linked to this AC in the selected period. Room-only events are included in the combined report.':'Device rule history is incomplete: '+(audit.reason||'Cloud history unavailable.'));
+   else note(audit.available?'No recorded violations are explicitly linked to this AC in the selected period. Room-only events are included in the combined report.':'Only retained device rule history is included.');
   }
   return {rulesPage:rulesPage+1,devicePages};
  }
@@ -220,47 +323,63 @@
   doc.setFont('helvetica','bold');doc.setFontSize(9);const scope=doc.splitTextToSize(safe(report.scope),76);doc.setTextColor(...ink);doc.text(scope,W-M,15,{align:'right'});
   const rightBottom=15+scope.length*3.5;text(report.time+' | UTC+08:00',W-M,rightBottom+3,8,false,muted,{align:'right'});text('Generated '+stamp(report.generated),W-M,rightBottom+8,7.5,false,muted,{align:'right'});
   let y=Math.max(37,rightBottom+13);doc.setDrawColor(...line);doc.line(M,y-4,W-M,y-4);
-  y=wrapped(`${data.sensors.length} AC devices | Tariff ${data.rate===null?'—':'PHP '+fmt(data.rate)+' / kWh'} | Utility provider ${report.provider}`,M,y,C,8)+5;
-  const cardW=(C-12)/3,cards=[['ESTIMATED ENERGY',data.kwh===null?'—':energyText(data.kwh)+' kWh','Covered recorded AC intervals'],['ESTIMATED COST',money(data.cost),'Energy x selected tariff'],['CONFIRMED AC OPERATION',data.confirmed===null?'—':hours(data.confirmed)+' unit-hours','Combined across selected AC devices']];
+  const tariffDetails=[data.rate===null?null:'PHP '+fmt(data.rate)+' / kWh',report.provider].filter(hasValue);
+  y=wrapped([data.sensors.length+' AC controllers',...tariffDetails].join(' | '),M,y,C,8)+5;
+  const cards=[['ESTIMATED ENERGY',data.kwh===null?null:energyText(data.kwh)+' kWh','Covered recorded AC intervals'],['ESTIMATED COST',money(data.cost),'Energy x selected tariff']].filter(([,value])=>hasValue(value));
+  const cardW=(C-6*Math.max(0,cards.length-1))/Math.max(1,cards.length);
   cards.forEach(([label,value,note],index)=>{const x=M+index*(cardW+6);doc.setFillColor(...pale);doc.rect(x,y,cardW,25,'F');doc.setFillColor(...green);doc.rect(x,y,.8,25,'F');text(label,x+5,y+6,7,true,muted);let size=19;doc.setFont('helvetica','bold');while(size>10){doc.setFontSize(size);if(doc.getTextWidth(safe(value))<cardW-10)break;size-=.5;}text(value,x+5,y+15,size,true);text(note,x+5,y+21,6.5,false,muted);});
-  y+=32;text('AC device comparison',M,y,11,true);text('Energy and cost are estimates',W-M,y,7,false,muted,{align:'right'});y+=4;
-  const body=data.sensors.map(sensor=>[sensor.name+'\n'+sensor.displayId,sensor.location,energyText(sensor.kwh),money(sensor.cost),finite(sensor.coverage)?hours(sensor.coverage)+' h':'—']);
-  if(!body.length)body.push([{content:'No AC device readings in this period.',colSpan:5,styles:{halign:'left',fontStyle:'normal'}}]);
-  body.push([{content:'Total',colSpan:2,styles:{fontStyle:'bold'}},energyText(data.kwh),money(data.cost),finite(data.coverage)?hours(data.coverage)+' h':'—']);
-  doc.autoTable({startY:y,margin:{top:28,bottom:18,left:M,right:M},head:[['AC device / Device ID','Location','Energy (kWh)','Est. cost','Estimate coverage']],body,theme:'plain',rowPageBreak:'avoid',styles:{font:'helvetica',fontSize:8,cellPadding:{top:2,right:3,bottom:2,left:3},textColor:ink,overflow:'linebreak',valign:'middle',lineWidth:0},headStyles:{fillColor:ink,textColor:[255,255,255],fontStyle:'bold',fontSize:7.5},alternateRowStyles:{fillColor:[246,249,246]},columnStyles:{0:{cellWidth:69},1:{cellWidth:82},2:{cellWidth:35,halign:'right'},3:{cellWidth:40,halign:'right'},4:{cellWidth:C-226,halign:'right'}},
-   didParseCell(hook){if(hook.section==='body'&&hook.row.index===body.length-1){hook.cell.styles.fillColor=[237,245,239];hook.cell.styles.fontStyle='bold';}},
-   didDrawPage(hook){if(hook.pageNumber>1){text('AC Energy Report - Device comparison (continued)',M,15,13,true);text(report.date,W-M,21,8,false,muted,{align:'right'});}}
-  });
-  y=doc.lastAutoTable.finalY+7;
+  if(cards.length)y+=32;
+  text('AC controller comparison',M,y,11,true);text('Energy and cost are estimates',W-M,y,7,false,muted,{align:'right'});y+=4;
+  const headings=['AC Controller Name','Location','Energy (kWh)','Est. cost','Estimate coverage'];
+  const observations=data.sensors.map(sensor=>[sensor.name,sensor.location,energyText(sensor.kwh),money(sensor.cost),finite(sensor.coverage)?hours(sensor.coverage)+' h':null]);
+  const totals=[null,null,energyText(data.kwh),money(data.cost),finite(data.coverage)?hours(data.coverage)+' h':null];
+  const columns=filledColumns(headings,[...observations,totals]);
+  if(columns.length){
+   const body=observations.map(values=>columns.map(index=>safe(values[index])));
+   const hasTotals=totals.some(hasValue);
+   if(hasTotals){
+    const summary=columns.map(index=>safe(totals[index]));
+    if(columns[0]===0)summary[0]='Total';
+    body.push(summary);
+   }
+   doc.autoTable({startY:y,margin:{top:28,bottom:18,left:M,right:M},head:[columns.map(index=>headings[index])],body,theme:'plain',rowPageBreak:'avoid',styles:{font:'helvetica',fontSize:8,cellPadding:{top:2,right:3,bottom:2,left:3},textColor:ink,overflow:'linebreak',valign:'middle',lineWidth:0},headStyles:{fillColor:ink,textColor:[255,255,255],fontStyle:'bold',fontSize:7.5},alternateRowStyles:{fillColor:[246,249,246]},columnStyles:Object.fromEntries(columns.map((column,index)=>[index,column>=2?{halign:'right'}:{}])),
+    didParseCell(hook){if(hasTotals&&hook.section==='body'&&hook.row.index===body.length-1){hook.cell.styles.fillColor=[237,245,239];hook.cell.styles.fontStyle='bold';}},
+    didDrawPage(hook){if(hook.pageNumber>1){text('AC Energy Report - Device comparison (continued)',M,15,13,true);text(report.date,W-M,21,8,false,muted,{align:'right'});}}
+   });
+   y=doc.lastAutoTable.finalY+7;
+  }else{
+   text('No AC controller readings in this period.',M,y+4,8,false,muted);
+   y+=16;
+  }
   if(y+55>H-18){doc.addPage();text('AC Energy Report - Trend and measurements',M,16,13,true);text(report.date,W-M,22,8,false,muted,{align:'right'});y=32;}
-  const chartW=168,gap=8,rightX=M+chartW+gap,rightW=C-chartW-gap,chart=buckets(report,data.energy?.points);
+  const chartW=168,gap=8,rightX=M+chartW+gap,chart=buckets(report,data.energy?.points);
   text(chart.title,M,y,10,true);text('kWh',M+chartW,y,7,false,muted,{align:'right'});text('Recorded measurements',rightX+4,y,10,true);
   const entries=chart.items,valid=entries.filter(item=>finite(item.value));
-  if(!valid.length){text('No energy estimate available',M+chartW/2,y+23,10,false,muted,{align:'center'});wrapped(report.energy?.reason||'No eligible estimated intervals in this selection.',M+8,y+30,chartW-16,7.5);}
+  if(!valid.length){text('No estimated intervals in this selection.',M+chartW/2,y+23,9,false,muted,{align:'center'});}
   else{
    const x=M+10,top=y+9,width=chartW-13,height=30,max=Math.max(...valid.map(item=>item.value))*1.15||1;
    for(let i=0;i<=3;i++){const py=top+height-i*height/3;doc.setDrawColor(...line);doc.setLineWidth(.2);doc.line(x,py,x+width,py);text(fmt(max*i/3,max<1?3:1),x-2,py+1,6,false,muted,{align:'right'});}
    const step=width/entries.length,barW=Math.min(11,step*.55);
-   entries.forEach((item,index)=>{const cx=x+step*(index+.5);text(item.label,cx,top+height+5,entries.length>8?5.5:6.5,false,muted,{align:'center'});if(item.value===null){text('n/a',cx,top+height-3,6,false,muted,{align:'center'});return;}const bh=item.value/max*height;doc.setFillColor(...(item.partial?[134,179,155]:green));if(bh>0)doc.roundedRect(cx-barW/2,top+height-bh,barW,bh,.6,.6,'F');else{doc.setFillColor(...green);doc.circle(cx,top+height,.5,'F');}text(energyText(item.value),cx,top+height-bh-2,6,false,ink,{align:'center'});});
+   entries.forEach((item,index)=>{const cx=x+step*(index+.5);text(item.label,cx,top+height+5,entries.length>8?5.5:6.5,false,muted,{align:'center'});if(item.value===null)return;const bh=item.value/max*height;doc.setFillColor(...(item.partial?[134,179,155]:green));if(bh>0)doc.roundedRect(cx-barW/2,top+height-bh,barW,bh,.6,.6,'F');else{doc.setFillColor(...green);doc.circle(cx,top+height,.5,'F');}text(energyText(item.value),cx,top+height-bh-2,6,false,ink,{align:'center'});});
   }
   doc.setDrawColor(...line);doc.line(rightX,y-3,rightX,y+47);
-  const measurements=[['Telemetry readings',fmt(report.rows.length,0)],['Average temperature',finite(report.stats?.target_temperature_avg)?fmt(report.stats.target_temperature_avg,1)+' deg C':'—'],['Unconfirmed power readings',fmt(data.unknown,0)],['Previous-period energy','—']];
-  measurements.forEach(([label,value],index)=>{const py=y+10+index*8;if(index===4){doc.setFillColor(...pale);doc.rect(rightX+3,py-4,rightW-3,8,'F');}text(label,rightX+5,py,7,false,muted);text(value,W-M-2,py,7,true,ink,{align:'right'});doc.setDrawColor(...line);doc.line(rightX+4,py+3,W-M,py+3);});
+  const measurements=[['Telemetry readings',fmt(report.rows.length,0)],['Average temperature',finite(report.stats?.target_temperature_avg)?fmt(report.stats.target_temperature_avg,1)+' deg C':'—']];
+  measurements.filter(([,value])=>hasValue(value)).forEach(([label,value],index)=>{const py=y+10+index*8;text(label,rightX+5,py,7,false,muted);text(value,W-M-2,py,7,true,ink,{align:'right'});doc.setDrawColor(...line);doc.line(rightX+4,py+3,W-M,py+3);});
   const lastY=y+53;wrapped('Only covered intervals contribute to estimated energy. Detailed readings are available in Export Excel.',M,lastY,C,6.8);
   const reportIndex=appendAnalysisPdf(doc,report,data),futurePage=report.futureCost?doc.internal.getNumberOfPages()+1:null;
   root.EcoTrackFutureCost?.appendPdf(doc,report.futureCost);
   doc.setPage(1);doc.setFillColor(...pale);doc.rect(0,0,W,70,'F');doc.setFillColor(...green);doc.rect(0,0,W,5,'F');
   text('EcoTrack',M,25,17,true,green);text('MONITORING REPORT',W-M,25,8,true,muted,{align:'right'});
-  text('AC Energy Forecast Report',M,48,25,true);text('Combined and Individual AC Device Reports',M,60,11,false,muted);
+  text('AC Energy Forecast Report',M,48,25,true);text('Combined and Individual AC Controller Reports',M,60,11,false,muted);
   const selectedCount=reportIndex.devicePages.length;
-  doc.autoTable({startY:82,margin:{left:M,right:M,top:25,bottom:35},theme:'plain',styles:{font:'helvetica',fontSize:10,cellPadding:4,textColor:ink,overflow:'linebreak'},columnStyles:{0:{cellWidth:65,fontStyle:'bold',textColor:muted}},body:[['Selected AC scope',report.scope],['Observation period',report.date+' | '+report.time+' | UTC+08:00'],['Devices / recorded observations',selectedCount+' selected devices / '+report.rows.length+' readings'],['Tariff / utility provider',(data.rate===null?'—':'PHP '+fmt(data.rate)+' / kWh')+' | '+report.provider],['Generated',stamp(report.generated)]].map(row=>row.map(safe))});
+  doc.autoTable({startY:82,margin:{left:M,right:M,top:25,bottom:35},theme:'plain',styles:{font:'helvetica',fontSize:10,cellPadding:4,textColor:ink,overflow:'linebreak'},columnStyles:{0:{cellWidth:65,fontStyle:'bold',textColor:muted}},body:[['Selected AC scope',report.scope],['Observation period',report.date+' | '+report.time+' | UTC+08:00'],['Devices / recorded observations',selectedCount+' selected devices / '+report.rows.length+' readings'],['Tariff / utility provider',tariffDetails.join(' | ')],['Generated',stamp(report.generated)]].filter(([,value])=>hasValue(value)).map(row=>row.map(safe))});
   wrapped('Selected monitoring history, recorded rules and conditional AC energy estimates. The report contents and page guide follow on the next page.',M,doc.lastAutoTable.finalY+12,C,9);
   doc.setPage(2);text('EcoTrack',M,21,14,true,green);text('Report contents',M,39,23,true);text('Guide to the combined analysis, recorded evidence and individual AC reports',M,49,10,false,muted);
   const firstDevice=reportIndex.devicePages[0]?.page,lastDevice=reportIndex.devicePages.at(-1)?.page;
-  doc.autoTable({startY:62,margin:{left:M,right:M,top:25,bottom:23},theme:'striped',styles:{font:'helvetica',fontSize:10,cellPadding:4,textColor:ink},headStyles:{fillColor:ink,textColor:[255,255,255]},head:[['Report section','Starts on page']],body:[['Combined device report','3'],['Rules Management and temperature violations',String(reportIndex.rulesPage)],['Individual reports for '+selectedCount+' AC devices',firstDevice?String(firstDevice)+(lastDevice!==firstDevice?' - '+lastDevice:''):'No selected devices'],['AC future-cost plan',futurePage?String(futurePage):'No future plan selected']]});
+  doc.autoTable({startY:62,margin:{left:M,right:M,top:25,bottom:23},theme:'striped',styles:{font:'helvetica',fontSize:10,cellPadding:4,textColor:ink},headStyles:{fillColor:ink,textColor:[255,255,255]},head:[['Report section','Starts on page']],body:[['Combined device report','3'],['Rules Management and temperature violations',String(reportIndex.rulesPage)],['Individual reports for '+selectedCount+' AC controllers',firstDevice?String(firstDevice)+(lastDevice!==firstDevice?' - '+lastDevice:''):'No selected devices'],['AC future-cost plan',futurePage?String(futurePage):'No future plan selected']]});
   wrapped('The PDF presents findings and recent evidence. Excel supplies the complete sortable datasets, interval calculations, saved rule settings and full violation history.',M,doc.lastAutoTable.finalY+9,C,8);
   const count=doc.internal.getNumberOfPages();
-  for(let page=1;page<=count;page++){doc.setPage(page);doc.setDrawColor(...line);doc.setLineWidth(.2);doc.line(M,H-14,W-M,H-14);text('Experimental energy estimates. Confirmed operation uses recorded power feedback.',M,H-9,6.5,false,muted);text('EcoTrack | '+page+' / '+count,W-M,H-9,6.5,false,muted,{align:'right'});}
+  for(let page=1;page<=count;page++){doc.setPage(page);doc.setDrawColor(...line);doc.setLineWidth(.2);doc.line(M,H-14,W-M,H-14);text('Experimental energy estimates from recorded AC settings.',M,H-9,6.5,false,muted);text('EcoTrack | '+page+' / '+count,W-M,H-9,6.5,false,muted,{align:'right'});}
   doc.setProperties({title:'EcoTrack AC Energy Report',subject:report.date+' - '+report.scope,author:'EcoTrack',creator:'EcoTrack'});return doc;
  }
  root.EcoTrackSensorReports=Object.freeze({pdf,excel});

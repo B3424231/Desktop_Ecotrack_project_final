@@ -36,7 +36,7 @@ window.addEventListener('pagehide', () => window.EcoTrackPageState?.save({select
 
 function advanceNotificationInboxRevision() {
   window._notificationInboxRevision = (window._notificationInboxRevision || 0) + 1;
-  try { localStorage.setItem('ecoTrackNotificationInboxRevision', String(Date.now()) + '-' + Math.random()); } catch (_) {}
+  try { (window.EcoTrackAccountStorage || localStorage).setItem('ecoTrackNotificationInboxRevision', String(Date.now()) + '-' + Math.random()); } catch (_) {}
 }
 
 function beginNotificationInboxMutation() {
@@ -358,14 +358,14 @@ async function initializeNotifications() {
   }
   if (!pendingNav) {
     let localNavStr = null;
-    try { localNavStr = localStorage.getItem('ecoTrack_pendingNotificationNav'); } catch (_) {}
+    try { localNavStr = (window.EcoTrackAccountStorage || localStorage).getItem('ecoTrack_pendingNotificationNav'); } catch (_) {}
     if (localNavStr) {
       try {
         const parsed = JSON.parse(localNavStr);
         if (!parsed.timestamp || (Date.now() - parsed.timestamp < 300000)) {
           pendingNav = parsed;
         }
-        localStorage.removeItem('ecoTrack_pendingNotificationNav');
+        (window.EcoTrackAccountStorage || localStorage).removeItem('ecoTrack_pendingNotificationNav');
       } catch (_) {}
     }
   }
@@ -780,7 +780,6 @@ function renderHierarchy() {
       myRooms.forEach(room => {
         const roomItem = document.createElement('button');
         roomItem.type = 'button';
-        const occupancy = room.nodeLimit > 0 ? Math.min((room.nodes.length / room.nodeLimit) * 100, 100) : 0;
         roomItem.className = 'eco-location-room room-item';
         roomItem.setAttribute('data-room', room.id);
         roomItem.setAttribute('aria-selected', String(selectedRoomId === room.id));
@@ -788,7 +787,7 @@ function renderHierarchy() {
           <div class="flex items-center justify-between gap-2">
             <div class="min-w-0 flex-1">
               <p class="text-xs font-bold text-[#18392B] dark:text-[#a7f3d0] truncate">${room.name}</p>
-              <p class="text-[10px] text-gray-500 dark:text-gray-400 font-medium">${room.nodes.length} AC device node${room.nodes.length === 1 ? '' : 's'}</p>
+              <p class="text-[10px] text-gray-500 dark:text-gray-400 font-medium">${room.nodes.length} AC controller${room.nodes.length === 1 ? '' : 's'}</p>
             </div>
             <span id="roomBadge-${room.id}" class="hidden min-w-[22px] h-[22px] px-1.5 bg-rose-500 text-white text-[11px] font-black rounded-full flex items-center justify-center shadow-xs shrink-0" style="color: #ffffff !important; background-color: #ef4444 !important;">0</span>
           </div>
@@ -850,9 +849,9 @@ async function loadNotificationMessages() {
   if (notificationInboxMutationPending) return;
   const request = ++notificationLoadRequest;
   const revision = window._notificationInboxRevision || 0;
-  const storedRevision = localStorage.getItem('ecoTrackNotificationInboxRevision');
+  const storedRevision = (window.EcoTrackAccountStorage || localStorage).getItem('ecoTrackNotificationInboxRevision');
   const isCurrent = () => request === notificationLoadRequest && !notificationInboxMutationPending &&
-    revision === (window._notificationInboxRevision || 0) && storedRevision === localStorage.getItem('ecoTrackNotificationInboxRevision');
+    revision === (window._notificationInboxRevision || 0) && storedRevision === (window.EcoTrackAccountStorage || localStorage).getItem('ecoTrackNotificationInboxRevision');
   const readState = loadReadStateMap();
 
   try {
@@ -942,14 +941,14 @@ async function loadNotificationMessages() {
 
 function loadReadStateMap() {
   try {
-    return JSON.parse(localStorage.getItem(notificationReadStateKey) || '{}') || {};
+    return JSON.parse((window.EcoTrackAccountStorage || localStorage).getItem(notificationReadStateKey) || '{}') || {};
   } catch (error) {
     return {};
   }
 }
 
 function saveReadStateMap(stateMap) {
-  localStorage.setItem(notificationReadStateKey, JSON.stringify(stateMap));
+  (window.EcoTrackAccountStorage || localStorage).setItem(notificationReadStateKey, JSON.stringify(stateMap));
   if (typeof window.syncNotificationBadges === 'function') window.syncNotificationBadges();
 }
 
@@ -957,15 +956,21 @@ function getNotificationStateKey(message) {
   return String(message?.pbId || message?.id_internal || message?.id || '');
 }
 
-function markMessageAsRead(messageId) {
+function setMessageReadState(messageId, read) {
   const message = messages.find(item => item.id === messageId);
-  if (!message || message.read) return;
+  if (!message || message.read === read) return;
 
-  message.read = true;
+  message.read = read;
   const stateMap = loadReadStateMap();
-  stateMap[getNotificationStateKey(message)] = true;
+  const key = getNotificationStateKey(message);
+  if (read) stateMap[key] = true;
+  else delete stateMap[key];
   saveReadStateMap(stateMap);
   updateMessagesTable();
+}
+
+function markMessageAsRead(messageId) {
+  setMessageReadState(messageId, true);
 }
 
 function setNotificationFilter(filter) {
@@ -1092,6 +1097,10 @@ function updateMessagesTable() {
   const tbody = document.getElementById('messagesTableBody');
   const dot = document.getElementById('unreadFilterDot');
 
+  const dismiss = document.getElementById('clearAllMessagesBtn');
+  const pager = document.getElementById('roomMessagePagination');
+  if (dismiss) dismiss.hidden = !selectedRoomId || !messages.some(message => isMessageForRoom(message,selectedRoomId));
+  if (pager) pager.hidden = true;
   if (!selectedRoomId) {
     tbody.innerHTML = `
       <tr>
@@ -1137,6 +1146,7 @@ function updateMessagesTable() {
   });
 
   const totalMessages = filtered.length;
+  if (pager) pager.hidden = totalMessages <= MESSAGES_PAGE_SIZE;
   const totalPages = Math.max(1, Math.ceil(totalMessages / MESSAGES_PAGE_SIZE));
   if (messagesCurrentPage > totalPages) messagesCurrentPage = totalPages;
   if (messagesCurrentPage < 1) messagesCurrentPage = 1;
@@ -1241,6 +1251,7 @@ function updateMessagesTable() {
     const row = document.createElement('tr');
     row.className = `bg-white dark:bg-transparent border-b border-gray-100 dark:border-white/5 hover:bg-emerald-50/40 dark:hover:bg-slate-800/60 text-sm transition-colors cursor-pointer`;
     row.setAttribute('data-id', msg.id);
+    if (commandSchedule) row.classList.add('schedule-notification-row');
     row.innerHTML = `
       <td class="px-6 py-4 align-middle whitespace-nowrap">
         <div class="flex flex-col gap-1.5">
@@ -1273,7 +1284,7 @@ function updateMessagesTable() {
       </td>
       <td class="px-6 py-4 align-middle">
         <div class="text-gray-800 dark:text-gray-200 text-sm font-medium leading-relaxed">
-          ${installation ? '<span class="text-emerald-600 text-xs font-bold">Installation · </span>' : /wake|sleep|schedule|interval/i.test(msg.content || '') ? '<span class="text-emerald-600 text-xs font-bold">Schedule · </span>' : ''}${installation || commandSchedule ? installationNotifications.escapeHtml(actualContent.substring(0, 160)) : actualContent.substring(0, 96)}${actualContent.length > (installation ? 160 : 96) ? '...' : ''}
+          ${commandSchedule ? `<span class="block text-emerald-600 dark:text-emerald-400 text-xs font-bold">Scheduled command</span>${installationNotifications.escapeHtml(actualContent)}` : `${installation ? '<span class="text-emerald-600 text-xs font-bold">Installation · </span>' : /wake|sleep|schedule|interval/i.test(msg.content || '') ? '<span class="text-emerald-600 text-xs font-bold">Schedule · </span>' : ''}${installation ? installationNotifications.escapeHtml(actualContent.substring(0, 160)) : actualContent.substring(0, 96)}${actualContent.length > (installation ? 160 : 96) ? '...' : ''}`}
         </div>
       </td>
       <td class="px-6 py-4 align-middle text-center">
@@ -1283,7 +1294,8 @@ function updateMessagesTable() {
 
       </td>
       <td class="px-6 py-4 align-middle">
-        ${commandSchedule ? '<button type="button" class="viewScheduleNotificationBtn text-emerald-600 font-bold mr-2">View</button>' : ''}
+        ${commandSchedule ? '<div class="schedule-notification-actions"><button type="button" class="viewScheduleNotificationBtn px-3 py-1.5 rounded-lg text-xs font-bold text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/50">View</button>' : ''}
+        ${msg.read ? '<button type="button" class="markUnreadBtn px-3 py-1.5 rounded-lg text-xs font-bold text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/50 whitespace-nowrap">Mark as unread</button>' : ''}
         <button ${commandSchedule ? 'aria-label="Remove notification"' : ''} class="deleteTableBtn flex items-center gap-1.5 px-3.5 py-1.5 bg-white dark:bg-slate-900 border border-red-200 dark:border-red-900/40 text-red-500 dark:text-red-400 rounded-lg text-xs font-bold hover:bg-red-50 dark:hover:bg-red-950/30 transition-colors cursor-pointer" data-id="${msg.id}">
           <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2">
             <path d="M3 6h18" />
@@ -1292,13 +1304,14 @@ function updateMessagesTable() {
           </svg>
           ${commandSchedule ? '' : 'Remove'}
         </button>
+        ${commandSchedule ? '</div>' : ''}
       </td>
     `;
     
     // Make row clickable to view details
     row.addEventListener('click', (e) => {
       // Don't open modal if clicking the delete button
-      if (e.target.closest('.deleteTableBtn')) {
+      if (e.target.closest('.deleteTableBtn, .markUnreadBtn')) {
         return;
       }
       if (msg.type === 'ac_command_schedule') scheduleDialogFocus = { id: msg.id };
@@ -1311,6 +1324,11 @@ function updateMessagesTable() {
     });
     
     row.querySelector('.deleteTableBtn').addEventListener('click', () => deleteMessage(msg.id));
+    row.querySelector('.markUnreadBtn')?.addEventListener('click', () => {
+      setMessageReadState(msg.id, false);
+      const updated = [...tbody.rows].find(item => item.dataset.id === String(msg.id));
+      (updated?.querySelector('.viewScheduleNotificationBtn, .deleteTableBtn') || document.getElementById('notificationTypeFilter'))?.focus();
+    });
     tbody.appendChild(row);
   });
 }
@@ -1522,14 +1540,16 @@ function openViewMessageModal(message) {
     scheduleDialogFocus = scheduleDialogFocus || { element: document.activeElement, id: message.id };
     document.getElementById('viewMessageCombined').innerHTML = window.EcoTrackScheduleNotifications.renderDetails(message.schedule_event, message);
     document.getElementById('viewMessageLegacyHeading').style.display = 'none';
-    document.getElementById('closeViewMessageModal').style.marginLeft = 'auto';
+    const modal = document.getElementById('viewMessageModal');
+    modal.classList.add('schedule-notification-dialog');
+    modal.setAttribute('aria-labelledby', 'scheduleNotificationHeading');
     document.getElementById('closeViewModalBtn').style.display = 'none';
     const link = document.getElementById('scheduleViewLink');
     const url = window.EcoTrackScheduleNotifications.scheduleUrl(message);
     if (url) { link.setAttribute('href', url); link.style.display = 'block'; }
     else { link.removeAttribute('href'); link.style.display = 'none'; }
     currentViewMessageId = message.id;
-    document.getElementById('viewMessageModal').style.display = 'flex';
+    modal.style.display = 'flex';
     document.getElementById('closeViewMessageModal').focus();
     return;
   }
@@ -1610,9 +1630,11 @@ function openViewMessageModal(message) {
 }
 
 function closeViewMessageModal() {
-  document.getElementById('viewMessageModal').style.display = 'none';
+  const modal = document.getElementById('viewMessageModal');
+  modal.style.display = 'none';
+  modal.classList.remove('schedule-notification-dialog');
+  modal.removeAttribute('aria-labelledby');
   document.getElementById('viewMessageLegacyHeading').style.display = '';
-  document.getElementById('closeViewMessageModal').style.marginLeft = '';
   document.getElementById('closeViewModalBtn').style.display = '';
   document.getElementById('scheduleViewLink').style.display = 'none';
   currentViewMessageId = null;
@@ -1668,21 +1690,6 @@ function startNotificationCheck() {
       updateMessagesTable();
     }
   }, 10000);
-}
-
-function showGlobalNotification(message) {
-  if (localStorage.getItem('ecoTrack_notifications_enabled') === 'false') return;
-  const dialog = document.getElementById('globalNotificationDialog');
-  const messageEl = document.getElementById('globalNotificationMessage');
-  
-  if (dialog && messageEl) {
-    messageEl.textContent = message;
-    dialog.style.display = 'flex';
-  }
-}
-
-function updateNotificationBadge() {
-  renderSidebarNotificationBadge(getTriggeredNotificationCount());
 }
 
 // Auto-refresh notifications table every 2.5 seconds to reflect newly triggered alerts

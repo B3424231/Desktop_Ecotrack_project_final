@@ -4,6 +4,7 @@
 <head>
   <script src="./js/battery-status.js?v=1"></script>
   <script src="./js/device-labels.js?v=1"></script>
+  <script src="./js/account-storage.js"></script>
   <script src="./js/app-mode.js?v=8"></script>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -16,7 +17,7 @@
   </script>
   <script src="./vendor/chart.umd.js"></script>
   <link rel="stylesheet" href="./styles.css?v=70">
-  <link rel="stylesheet" href="./css/rules-management.css?v=1">
+  <link rel="stylesheet" href="./css/rules-management.css?v=3">
   <script src="./js/supabase.umd.js"></script>
   <script src="./js/supabase-client.js"></script>
   <script src="./js/page-state.js?v=1"></script>
@@ -45,13 +46,14 @@
           </svg>Rules Management
         </h2>
         <div class="flex items-center gap-3">
+          <button type="button" id="newRoomRule" class="sensor-button primary">Add rule</button>
           <button id="viewActiveRulesBtn"
             class="px-4 py-2 bg-[#18392B] dark:bg-[#10b981] hover:bg-[#0b291d] dark:hover:bg-emerald-600 text-white rounded-xl text-xs sm:text-sm font-bold transition-all flex items-center gap-2 shadow-sm cursor-pointer border-0"
             style="color: #ffffff !important;">
             <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="#ffffff" stroke-width="2" style="stroke: #ffffff !important;">
               <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
             </svg>
-            <span style="color: #ffffff !important;">View Active Rules</span>
+            <span style="color: #ffffff !important;">Manage rules</span>
           </button>
           <div class="flex items-center gap-2">
             <span class="text-sm font-bold text-gray-500 dark:text-gray-400">Total Rules:</span>
@@ -63,275 +65,8 @@
 
       <div class="flex-1 overflow-auto p-6 eco-slim-scrollbar">
         <div class="space-y-6 max-w-[1600px] mx-auto w-full">
-          <!-- Shared placeholders keep the real rule controls and chart intact. -->
-          <section id="rulesLoadingState" class="hidden space-y-6" role="status" aria-label="Loading Rules Management" aria-busy="true">
-            <span class="sr-only">Loading Rules Management…</span>
-            <div id="rulesLoadingStats" class="grid grid-cols-2 lg:grid-cols-4 gap-3 md:gap-4" aria-hidden="true"></div>
-            <div id="rulesLoadingChart" aria-hidden="true"></div>
-            <div class="glass-elevated glass-card p-5 md:p-6 rounded-3xl shadow-xl">
-              <h4 class="eco-primary-text text-base font-bold mb-4">Violation Rankings</h4>
-              <div class="eco-table-frame overflow-x-auto eco-slim-scrollbar" aria-hidden="true">
-                <table class="eco-data-table w-full"><tbody id="rulesLoadingRankings"></tbody></table>
-              </div>
-            </div>
-            <div class="glass-elevated glass-card p-5 md:p-6 rounded-3xl shadow-xl">
-              <h4 class="eco-primary-text text-base font-bold mb-4">Violation History Board</h4>
-              <div class="eco-table-frame overflow-x-auto eco-slim-scrollbar" aria-hidden="true">
-                <table class="eco-data-table w-full"><tbody id="rulesLoadingHistory"></tbody></table>
-              </div>
-            </div>
-          </section>
-          <!-- Rule Violation Benchmarking Section -->
+          <!-- Recorded alert history -->
           <section class="space-y-6" id="ruleBenchmarkingSection">
-            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div class="flex items-center gap-3">
-                <div
-                  class="w-10 h-10 rounded-xl bg-gradient-to-br from-rose-500/20 via-orange-500/10 to-transparent dark:from-rose-500/20 dark:to-cyan-500/10 border border-rose-500/30 flex items-center justify-center text-rose-500 shadow-sm shrink-0">
-                  <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2">
-                    <path
-                      d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
-                  </svg>
-                </div>
-                <div>
-                  <div class="flex items-center gap-2">
-                    <h3 class="eco-primary-text text-lg font-bold text-[#18392B] dark:text-cyan-400 tracking-tight">Rule Violation
-                      Benchmarking</h3>
-                    <div class="info-tooltip relative group inline-flex items-center">
-                      <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"
-                        class="text-gray-400 hover:text-[#10b981] dark:hover:text-cyan-400 cursor-help transition-colors">
-                        <circle cx="12" cy="12" r="10" />
-                        <path d="M12 16v-4M12 8h.01" />
-                      </svg>
-                      <div
-                        class="tooltip-content absolute top-full left-0 mt-2.5 bg-white dark:bg-[#0c1328] border-2 border-emerald-500/50 dark:border-emerald-500/40 shadow-2xl rounded-2xl p-4 w-72 text-left z-50">
-                        <h4
-                          class="eco-primary-text font-bold text-[#18392B] dark:text-cyan-400 text-sm mb-1.5 flex items-center gap-1.5">
-                          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor"
-                            stroke-width="2">
-                            <circle cx="12" cy="12" r="10" />
-                            <path d="M12 16v-4M12 8h.01" />
-                          </svg>
-                          Rule Violation Benchmarking
-                        </h4>
-                        <p class="text-gray-600 dark:text-gray-300 text-xs leading-relaxed mb-2">
-                          Active rule violations by room.
-                        </p>
-                        <p class="text-gray-500 dark:text-gray-400 text-[11px] leading-relaxed mb-2">
-                          More violations mean readings exceed configured temperature, battery or signal limits.
-                        </p>
-                        <div
-                          class="text-[10px] font-semibold text-emerald-600 dark:text-emerald-400 border-t border-gray-100 dark:border-white/5 pt-2 flex items-center gap-1">
-                          <span class="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
-                          Evaluated against active rule triggers
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                  <p class="text-xs text-gray-500 dark:text-gray-400">Continuous telemetry compliance tracking across
-                    campus facility rooms</p>
-                </div>
-              </div>
-
-              <!-- Live Status Pill & Legend -->
-              <div class="flex flex-wrap items-center gap-2 sm:gap-3">
-                <div
-                  class="flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
-                  <span class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
-                  <span>Active Monitoring</span>
-                </div>
-                <div
-                  class="hidden sm:flex items-center gap-2 text-xs font-medium text-gray-500 dark:text-gray-400 bg-gray-100/80 dark:bg-white/5 px-3 py-1 rounded-full border border-gray-200/50 dark:border-white/5">
-                  <span class="flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-rose-500"></span> &gt;2
-                    High</span>
-                  <span class="text-gray-300 dark:text-gray-600">•</span>
-                  <span class="flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-amber-500"></span> 1-2
-                    Mod</span>
-                  <span class="text-gray-300 dark:text-gray-600">•</span>
-                  <span class="flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-emerald-500"></span> 0
-                    Normal</span>
-                </div>
-              </div>
-            </div>
-
-            <!-- TOP SUMMARY METRICS CARDS (Placed at top of Rule Violation benchmark) -->
-            <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 md:gap-4">
-              <!-- Card 1: Total Violations -->
-              <div
-                class="bg-rose-50/50 dark:bg-rose-950/20 border border-rose-200/60 dark:border-rose-500/20 rounded-2xl p-4 flex flex-col justify-between hover:border-rose-400/50 transition-all duration-200 shadow-sm">
-                <div class="flex items-center justify-between mb-2">
-                  <span class="text-[11px] font-bold uppercase tracking-wider text-rose-700 dark:text-rose-300">Total
-                    Violations</span>
-                  <div
-                    class="w-7 h-7 rounded-lg bg-rose-500/15 text-rose-600 dark:text-rose-400 flex items-center justify-center">
-                    <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2">
-                      <path
-                        d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
-                    </svg>
-                  </div>
-                </div>
-                <p class="text-2xl sm:text-3xl font-extrabold text-rose-600 dark:text-rose-400 font-mono tracking-tight my-0.5"
-                  id="totalViolations">0</p>
-                <p class="text-[11px] font-medium text-rose-600/80 dark:text-rose-400/80 mt-1 flex items-center gap-1">
-                  <span class="w-1.5 h-1.5 rounded-full bg-rose-500"></span> Active breaches
-                </p>
-              </div>
-
-              <!-- Card 2: Non-Compliant Rooms -->
-              <div
-                class="bg-amber-50/50 dark:bg-amber-950/20 border border-amber-200/60 dark:border-amber-500/20 rounded-2xl p-4 flex flex-col justify-between hover:border-amber-400/50 transition-all duration-200 shadow-sm">
-                <div class="flex items-center justify-between mb-2">
-                  <span
-                    class="text-[11px] font-bold uppercase tracking-wider text-amber-700 dark:text-amber-300">Non-Compliant</span>
-                  <div
-                    class="w-7 h-7 rounded-lg bg-amber-500/15 text-amber-600 dark:text-amber-400 flex items-center justify-center">
-                    <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2">
-                      <rect x="3" y="3" width="18" height="18" rx="2" ry="2" />
-                      <line x1="9" y1="9" x2="15" y2="15" />
-                      <line x1="15" y1="9" x2="9" y2="15" />
-                    </svg>
-                  </div>
-                </div>
-                <p class="text-2xl sm:text-3xl font-extrabold text-amber-600 dark:text-amber-400 font-mono tracking-tight my-0.5"
-                  id="nonCompliantRooms">0</p>
-                <p
-                  class="text-[11px] font-medium text-amber-600/80 dark:text-amber-400/80 mt-1 flex items-center gap-1">
-                  <span class="w-1.5 h-1.5 rounded-full bg-amber-500"></span> Rooms affected
-                </p>
-              </div>
-
-              <!-- Card 3: Violating AC Nodes -->
-              <div
-                class="bg-cyan-50/50 dark:bg-cyan-950/20 border border-cyan-200/60 dark:border-cyan-500/20 rounded-2xl p-4 flex flex-col justify-between hover:border-cyan-400/50 transition-all duration-200 shadow-sm">
-                <div class="flex items-center justify-between mb-2">
-                  <span
-                    class="text-[11px] font-bold uppercase tracking-wider text-cyan-700 dark:text-cyan-300">Violating
-                    Nodes</span>
-                  <div
-                    class="w-7 h-7 rounded-lg bg-cyan-500/15 text-cyan-600 dark:text-cyan-400 flex items-center justify-center">
-                    <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2">
-                      <rect x="4" y="4" width="16" height="16" rx="2" />
-                      <rect x="9" y="9" width="6" height="6" />
-                      <line x1="9" y1="1" x2="9" y2="4" />
-                      <line x1="15" y1="1" x2="15" y2="4" />
-                      <line x1="9" y1="20" x2="9" y2="23" />
-                      <line x1="15" y1="20" x2="15" y2="23" />
-                      <line x1="20" y1="9" x2="23" y2="9" />
-                      <line x1="20" y1="14" x2="23" y2="14" />
-                      <line x1="1" y1="9" x2="4" y2="9" />
-                      <line x1="1" y1="14" x2="4" y2="14" />
-                    </svg>
-                  </div>
-                </div>
-                <p class="text-2xl sm:text-3xl font-extrabold text-cyan-600 dark:text-cyan-400 font-mono tracking-tight my-0.5"
-                  id="violatingNodes">0</p>
-                <p class="text-[11px] font-medium text-cyan-600/80 dark:text-cyan-400/80 mt-1 flex items-center gap-1">
-                  <span class="w-1.5 h-1.5 rounded-full bg-cyan-500"></span> Control units drifting
-                </p>
-              </div>
-
-              <!-- Card 4: Rooms Without Rules -->
-              <div
-                class="bg-slate-50/70 dark:bg-slate-900/40 border border-slate-200/70 dark:border-white/10 rounded-2xl p-4 flex flex-col justify-between hover:border-slate-400/50 transition-all duration-200 shadow-sm">
-                <div class="flex items-center justify-between mb-2">
-                  <span
-                    class="text-[11px] font-bold uppercase tracking-wider text-gray-600 dark:text-gray-300">Unconfigured</span>
-                  <div
-                    class="w-7 h-7 rounded-lg bg-gray-500/15 text-gray-600 dark:text-gray-300 flex items-center justify-center">
-                    <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                      <circle cx="12" cy="12" r="3" />
-                      <path
-                        d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0-.33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z" />
-                    </svg>
-                  </div>
-                </div>
-                <p class="text-2xl sm:text-3xl font-extrabold text-gray-700 dark:text-gray-200 font-mono tracking-tight my-0.5"
-                  id="roomsNoRules">0</p>
-                <p class="text-[11px] font-medium text-gray-500 dark:text-gray-400 mt-1 flex items-center gap-1">
-                  <span class="w-1.5 h-1.5 rounded-full bg-gray-400"></span> Rooms without rules
-                </p>
-              </div>
-            </div>
-
-            <!-- Campus Violation Distribution Card -->
-            <div
-              class="glass-elevated glass-card dark:bg-[#0c1328]/80 dark:border-[#10b981]/25 p-5 md:p-6 rounded-3xl shadow-xl transition-all duration-300">
-              <div
-                class="flex flex-col sm:flex-row sm:items-center justify-between pb-3 mb-4 border-b border-gray-100 dark:border-white/5 gap-2">
-                <div class="flex items-center gap-2">
-                  <span class="text-xs font-bold uppercase tracking-wider text-gray-500 dark:text-gray-400">Campus
-                    Violation Distribution</span>
-                  <span id="monitoredRoomsCountBadge"
-                    class="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-cyan-500/10 text-cyan-700 dark:text-cyan-300 border border-cyan-500/20">0
-                    Monitored Rooms</span>
-                </div>
-                <div class="flex sm:hidden items-center gap-2 text-[11px] text-gray-500 dark:text-gray-400">
-                  <span class="flex items-center gap-1"><span class="w-1.5 h-1.5 rounded-full bg-rose-500"></span>
-                    High</span>
-                  <span class="flex items-center gap-1"><span class="w-1.5 h-1.5 rounded-full bg-amber-500"></span>
-                    Mod</span>
-                  <span class="flex items-center gap-1"><span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
-                    Normal</span>
-                </div>
-              </div>
-
-              <!-- Dynamic Chart Container -->
-              <div id="ruleComplianceChartWrapper" class="relative w-full transition-all duration-300 min-h-[140px]">
-                <canvas id="ruleComplianceChart"></canvas>
-              </div>
-
-              <!-- Fallback Empty State -->
-              <div id="ruleComplianceEmptyState" class="hidden flex flex-col items-center justify-center py-10 text-center">
-                <div
-                  class="w-12 h-12 rounded-2xl bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center text-emerald-500 mb-3 mx-auto shadow-sm">
-                  <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2">
-                    <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" />
-                    <polyline points="22 4 12 14.01 9 11.01" />
-                  </svg>
-                </div>
-                <h4 id="ruleComplianceEmptyTitle" class="eco-primary-text font-bold text-gray-800 dark:text-gray-200 text-sm">No Active Violations</h4>
-                <p id="ruleComplianceEmptyDesc" class="text-xs text-gray-500 dark:text-gray-400 mt-1 max-w-sm mx-auto">No active rule violations detected.</p>
-              </div>
-            </div>
-
-            <!-- VIOLATION RANKINGS SECTION (Buildings, Floors, Rooms) -->
-            <div class="glass-elevated glass-card dark:bg-[#0c1328]/80 dark:border-[#10b981]/25 p-5 md:p-6 rounded-3xl shadow-xl transition-all duration-300">
-              <div class="flex flex-col sm:flex-row sm:items-center justify-between pb-4 mb-4 border-b border-gray-100 dark:border-white/5 gap-3">
-                <div class="flex items-center gap-3">
-                  <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-amber-500/20 to-rose-500/20 text-amber-500 dark:text-amber-400 border border-amber-500/30 flex items-center justify-center font-bold text-base shadow-sm">
-                    🏆
-                  </div>
-                  <div>
-                    <div class="flex items-center gap-2">
-                      <h4 class="eco-primary-text text-base font-bold text-[#18392B] dark:text-cyan-400 tracking-tight">Violation Rankings</h4>
-                      <span id="rankingsSubtitleBadge" class="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-amber-500/10 text-amber-700 dark:text-amber-300 border border-amber-500/20">Ranked by Breaches</span>
-                    </div>
-                    <p class="text-xs text-gray-500 dark:text-gray-400">Identify highest breach density across campus facilities</p>
-                  </div>
-                </div>
-
-                <!-- Tab Segmented Controls: Rooms | Floors | Buildings -->
-                <div class="inline-flex p-1 bg-gray-100/90 dark:bg-slate-900/80 rounded-2xl border border-gray-200/70 dark:border-white/10 self-start sm:self-auto shadow-inner" role="tablist">
-                  <button type="button" id="tabRankingRooms" class="ranking-tab-btn active px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all duration-200 cursor-pointer flex items-center gap-1.5 bg-white dark:bg-[#10b981] text-[#18392B] dark:text-white shadow-sm" data-tab="rooms">
-                    <span>🚪</span>
-                    <span>Rooms</span>
-                  </button>
-                  <button type="button" id="tabRankingFloors" class="ranking-tab-btn px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all duration-200 cursor-pointer flex items-center gap-1.5 text-gray-600 dark:text-gray-300 hover:text-black dark:hover:text-white" data-tab="floors">
-                    <span>🏬</span>
-                    <span>Floors</span>
-                  </button>
-                  <button type="button" id="tabRankingBuildings" class="ranking-tab-btn px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all duration-200 cursor-pointer flex items-center gap-1.5 text-gray-600 dark:text-gray-300 hover:text-black dark:hover:text-white" data-tab="buildings">
-                    <span>🏢</span>
-                    <span>Buildings</span>
-                  </button>
-                </div>
-              </div>
-
-              <!-- Rankings Dynamic Container -->
-              <div id="violationRankingsContainer" class="eco-table-frame overflow-x-auto eco-slim-scrollbar">
-                <!-- Injected via JavaScript -->
-              </div>
-            </div>
-
             <!-- VIOLATION HISTORY BOARD SECTION (with 20-per-page Pagination) -->
             <div class="glass-elevated glass-card dark:bg-[#0c1328]/80 dark:border-[#10b981]/25 p-5 md:p-6 rounded-3xl shadow-xl transition-all duration-300">
               <div class="flex flex-col sm:flex-row sm:items-center justify-between pb-4 mb-4 border-b border-gray-100 dark:border-white/5 gap-3">
@@ -344,8 +79,8 @@
                   </div>
                   <div>
                     <div class="flex items-center gap-2">
-                      <h4 class="eco-primary-text text-base font-bold text-[#18392B] dark:text-cyan-400 tracking-tight">Violation History Board</h4>
-                      <span id="violationHistoryTotalBadge" class="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-rose-500/10 text-rose-700 dark:text-rose-300 border border-rose-500/20">0 Events</span>
+                      <h4 class="eco-primary-text text-base font-bold text-[#18392B] dark:text-cyan-400 tracking-tight">Recorded alert history</h4>
+                      <span id="violationHistoryTotalBadge" class="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-rose-500/10 text-rose-700 dark:text-rose-300 border border-rose-500/20">…</span>
                     </div>
                     <p class="text-xs text-gray-500 dark:text-gray-400">Auditable chronological log of environmental threshold breaches</p>
                   </div>
@@ -362,8 +97,8 @@
                   </div>
                   <select id="violationHistorySeverityFilter" class="px-3 py-1.5 text-xs bg-white dark:bg-slate-900 border border-gray-200 dark:border-white/10 rounded-xl text-gray-800 dark:text-gray-200 outline-none focus:border-[#10b981] cursor-pointer">
                     <option value="all">All Severities</option>
-                    <option value="critical">Critical (>2)</option>
-                    <option value="moderate">Moderate (1-2)</option>
+                    <option value="critical">Critical</option>
+                    <option value="moderate">Moderate</option>
                   </select>
                   <button type="button" id="clearViolationHistoryBtn" class="px-3 py-1.5 text-xs bg-rose-500/10 hover:bg-rose-500/20 text-rose-600 dark:text-rose-400 border border-rose-500/30 hover:border-rose-500/50 rounded-xl font-bold transition-all cursor-pointer flex items-center gap-1.5 shadow-xs" title="Erase Violation History">
                     <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2">
@@ -375,6 +110,22 @@
                 </div>
               </div>
 
+              <figure class="history-trend">
+                <figcaption id="historyTrendTitle">Recorded alerts over time</figcaption>
+                <div class="history-location-filters" role="group" aria-label="Filter chart and alert history by location">
+                  <label>Building<select id="alertBuilding" aria-label="Building" disabled><option value="">All buildings</option></select></label>
+                  <label>Floor<select id="alertFloor" aria-label="Floor" disabled><option value="">All floors</option></select></label>
+                  <label>Room<select id="alertRoom" aria-label="Room" disabled><option value="">All rooms</option></select></label>
+                </div>
+                <div id="rulesLoadingState" class="history-trend-plot hidden" role="status" aria-label="Loading recorded alerts">
+                  <div class="eco-skeleton h-full w-full rounded-xl" aria-hidden="true"></div>
+                </div>
+                <div id="historyTrendPlot" class="history-trend-plot" hidden>
+                  <canvas id="historyTrendCanvas" role="img" aria-labelledby="historyTrendTitle" aria-describedby="historyTrendSummary"></canvas>
+                </div>
+                <p id="historyTrendSummary" role="status"></p>
+              </figure>
+
               <!-- History Table -->
               <div class="eco-table-frame overflow-x-auto rounded-2xl border border-[#10b981]/30 dark:border-[#10b981]/20 eco-slim-scrollbar min-h-[220px]">
                 <table class="eco-data-table w-full text-left border-collapse">
@@ -385,7 +136,7 @@
                       <th scope="col" class="px-4 py-3.5">BUILDING</th>
                       <th scope="col" class="px-4 py-3.5">FLOOR</th>
                       <th scope="col" class="px-4 py-3.5">ROOM</th>
-                      <th scope="col" class="px-4 py-3.5">AC CONTROL</th>
+                      <th scope="col" class="px-4 py-3.5">AC CONTROLLER</th>
                       <th scope="col" class="px-4 py-3.5">TRIGGER / RULE</th>
                       <th scope="col" class="px-4 py-3.5">RECORDED</th>
                       <th scope="col" class="px-4 py-3.5 text-center">SEVERITY</th>
@@ -401,7 +152,7 @@
               <!-- Pagination Controls (20 items per page) -->
               <div class="mt-4 pt-3 border-t border-gray-100 dark:border-white/5 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs">
                 <div id="violationHistoryPageInfo" class="font-bold text-gray-500 dark:text-gray-400">
-                  Showing 0 to 0 of 0 violations
+                  Loading alert history…
                 </div>
                 <div class="flex items-center gap-1.5">
                   <button id="violationPrevPageBtn" disabled class="group px-3 py-1.5 bg-white dark:bg-slate-900 border border-gray-200 dark:border-white/10 rounded-xl font-bold text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-slate-800 disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer flex items-center gap-1.5">
@@ -437,7 +188,7 @@
           </div>
           <div>
             <h3 class="eco-primary-text text-xl font-bold text-[#18392B] dark:text-cyan-400">Configured Automation Rules</h3>
-            <p class="text-xs text-gray-500 dark:text-gray-400">Evaluate AC device conditions and trigger automatic telemetry alerts</p>
+            <p class="text-xs text-gray-500 dark:text-gray-400">Evaluate AC controller conditions and trigger automatic telemetry alerts</p>
           </div>
         </div>
 
@@ -509,7 +260,7 @@
       <!-- Pagination Controls for Active Rules Modal (20 items per page) -->
       <div class="mt-4 pt-3 border-t border-gray-100 dark:border-white/5 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs">
         <div id="rulesPageInfo" class="font-bold text-gray-500 dark:text-gray-400">
-          Showing 0 to 0 of 0 rules
+          No rules
         </div>
         <div class="flex items-center gap-1.5">
           <button id="rulesPrevPageBtn" disabled class="group px-3 py-1.5 bg-white dark:bg-slate-900 border border-gray-200 dark:border-white/10 rounded-xl font-bold text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-slate-800 disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer flex items-center gap-1.5">
@@ -555,6 +306,10 @@
           <option value="temperature">Temperature Threshold</option>
           <option value="battery">Battery Level Alert</option>
         </select>
+      </div>
+
+      <div id="temperatureSourceSection" class="mb-5 hidden">
+        <p class="text-sm text-gray-600 dark:text-gray-300">Uses the latest setpoint received over IR or confirmed by a controller transmission receipt.</p>
       </div>
 
       <!-- Location Selection (Building -> Floor -> Room) -->
@@ -838,7 +593,7 @@
         <!-- Telemetry & Control Diagnostics -->
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div class="bg-gray-50 dark:bg-slate-900/60 border border-gray-200 dark:border-white/5 rounded-2xl p-4">
-            <span class="text-[11px] font-bold uppercase tracking-wider text-gray-400 dark:text-gray-400 block mb-1">AC Control Unit</span>
+            <span class="text-[11px] font-bold uppercase tracking-wider text-gray-400 dark:text-gray-400 block mb-1">AC controller</span>
             <p id="modalControlName" class="text-base font-extrabold text-gray-800 dark:text-white">--</p>
             <span id="modalControlId" class="text-[11px] font-mono text-gray-500 dark:text-gray-400">ID: --</span>
           </div>
@@ -903,11 +658,11 @@
     }
   </script>
   <script src="./js/shared.js?v=2"></script>
-  <script src="./js/global-notifications.js?v=2"></script>
+  <script src="./js/global-notifications.js?v=3"></script>
   <script src="./js/sidebar.js"></script>
   <script src="./js/tooltip-positioning.js"></script>
   <script src="./js/rule-persistence.js?v=1"></script>
-  <script src="./js/rules.js?v=14"></script>
+  <script src="./js/rules.js?v=19"></script>
 </body>
 
 </html>

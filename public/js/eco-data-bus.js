@@ -31,7 +31,8 @@
         if (window.BroadcastChannel) {
           this.bc = new BroadcastChannel('eco_data_bus_channel');
           this.bc.onmessage = (msg) => {
-            if (msg.data && msg.data.event && !msg.data.event.startsWith('data:query:')) {
+            this._ensureScope();
+            if (this.sessionScope && msg.data?.scope === this.sessionScope && msg.data.event && !msg.data.event.startsWith('data:query:')) {
               this._dispatchLocal(msg.data.event, msg.data.payload);
             }
           };
@@ -52,7 +53,7 @@
       try {
         if (window.localStorage.getItem('ecoTrack_require_login')) return null;
         const user = JSON.parse(window.localStorage.getItem('ecoTrack_profile_user') || '{}');
-        return user.id ? JSON.stringify([user.id, window.localStorage.getItem('ecoTrack_workspace_mode'),
+        return user.id ? JSON.stringify([user.authUserId || user.id, user.workspaceId || null, window.localStorage.getItem('ecoTrack_workspace_mode'),
           window.ECOTRACK_CONFIG?.backendUrl || window.electron?.env?.BACKEND_URL || 'localhost:5000']) : null;
       } catch (_) { return null; }
     }
@@ -116,7 +117,8 @@
       // Synchronize across windows/tabs
       try {
         if (this.bc && !event.startsWith('data:query:')) {
-          this.bc.postMessage({ event, payload });
+          this._ensureScope();
+          if (this.sessionScope) this.bc.postMessage({ event, payload, scope: this.sessionScope });
         }
       } catch (_) {}
     }

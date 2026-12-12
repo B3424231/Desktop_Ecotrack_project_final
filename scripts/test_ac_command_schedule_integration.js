@@ -67,7 +67,7 @@ const root=path.resolve(__dirname,'..'),out=path.join(root,'reports/ac-command-s
   await inbox.locator('.viewScheduleNotificationBtn').click();
   assert.match(await inbox.locator('#viewMessageCombined').innerText(),/Scheduled command sent/);
   assert.match(await inbox.locator('#viewMessageCombined').innerText(),/24.*C/);
-  assert.match(await inbox.locator('#viewMessageCombined').innerText(),/AC operation is not confirmed/);
+  assert.doesNotMatch(await inbox.locator('#viewMessageCombined').innerText(),/AC operation is not confirmed/i);
   assert.match(await inbox.locator('#scheduleViewLink').getAttribute('href'),new RegExp('schedule='+saved.id));
   const closeBox=await inbox.locator('#closeViewMessageModal').boundingBox();
   const dialogBox=await inbox.locator('#viewMessageModal > div').boundingBox();

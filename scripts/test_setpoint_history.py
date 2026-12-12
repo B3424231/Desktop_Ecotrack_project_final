@@ -103,6 +103,7 @@ class SetpointTests(fixture.MonitoringTests):
         for second in range(0, 61, 5):
             sample = self.sample(sequence=second, observed_at=(datetime(2026,10,18,tzinfo=timezone.utc)+timedelta(seconds=second)).isoformat())
             sample['control_snapshot'] = self.snapshot(21)
+            sample['control_snapshot']['configured_state']['power'] = 'on'
             recorded.append(sample)
         fixture.service.ingest({'device_id':node['id'],'samples':recorded}, trusted=True)
         result = self.energy()

@@ -2,7 +2,7 @@
  * EcoTrack - Maintenance Management Controller
  * Dynamically linked to live Supabase nodes, rooms, and real maintenance records.
  * Handles Create Report Modal, Report Details Modal with full Light & Dark theme support,
- * AC Device Diagnostics, Task Checklists, Progress Tracking, and Verification.
+ * AC Controller Diagnostics, Task Checklists, Progress Tracking, and Verification.
  */
 
 (function () {
@@ -89,7 +89,6 @@
         { id: 1, name: 'Aircon Cleaning', status: 'Not Started', notes: '', updated: 'Today' },
         { id: 2, name: 'Filter Cleaning', status: 'Not Started', notes: '', updated: 'Today' },
         { id: 3, name: 'Temperature Control Inspection', status: 'Not Started', notes: '', updated: 'Today' },
-        { id: 4, name: 'Rotation Monitoring Inspection', status: 'Not Started', notes: '', updated: 'Today' },
         { id: 5, name: 'Energy Control Inspection', status: 'Not Started', notes: '', updated: 'Today' }
       ];
     }
@@ -779,7 +778,7 @@
     });
     if (changed) {
       try {
-        localStorage.setItem('ecoTrack_maintenance_reports', JSON.stringify(reports));
+        (window.EcoTrackAccountStorage || localStorage).setItem('ecoTrack_maintenance_reports', JSON.stringify(reports));
       } catch (_) { }
     }
     return reports;
@@ -787,7 +786,7 @@
 
   function getReportsLocal() {
     try {
-      const stored = localStorage.getItem('ecoTrack_maintenance_reports');
+      const stored = (window.EcoTrackAccountStorage || localStorage).getItem('ecoTrack_maintenance_reports');
       if (stored) {
         const parsed = JSON.parse(stored);
         if (Array.isArray(parsed) && parsed.length > 0) {
@@ -1012,7 +1011,7 @@
           _reportsCache = mergeReportsSafely(data, localExisting, readRevision);
           window.EcoDataBus?.mutate('maintenance:reports', true);
           try {
-            localStorage.setItem('ecoTrack_maintenance_reports', JSON.stringify(_reportsCache));
+            (window.EcoTrackAccountStorage || localStorage).setItem('ecoTrack_maintenance_reports', JSON.stringify(_reportsCache));
           } catch (e) { }
           window.dispatchEvent(new Event('storage'));
 
@@ -1237,7 +1236,7 @@
           if (index >= 0) _reportsCache[index] = normalized; else _reportsCache.push(normalized);
         }
         _reportsCache = syncReportsWithLinkedRepairs(deduplicateReports(_reportsCache));
-        localStorage.setItem('ecoTrack_maintenance_reports', JSON.stringify(_reportsCache));
+        (window.EcoTrackAccountStorage || localStorage).setItem('ecoTrack_maintenance_reports', JSON.stringify(_reportsCache));
         window.dispatchEvent(new Event('storage'));
         window.dispatchEvent(new CustomEvent('ecotrack:reports-updated', { detail: _reportsCache }));
         broadcastMaintenanceChange('SAVED_REPORTS');
@@ -1280,7 +1279,7 @@
   function clearMaintenanceInventory() {
     _nodesAirconCache = [];
     _maintenanceInventoryReady = false;
-    localStorage.removeItem('ecoTrack_aircons_cache');
+    (window.EcoTrackAccountStorage || localStorage).removeItem('ecoTrack_aircons_cache');
   }
   window.addEventListener?.('devices:synced', clearMaintenanceInventory);
 
@@ -1340,10 +1339,10 @@
   }
 
   function maintenanceDeviceLabel() {
-    return window.EcoTrackMode?.mode==='monitoring' ? 'AC Device' : window.EcoTrackMode?.mode==='both' ? 'AC Device' : 'AC Controller';
+    return 'AC Controller';
   }
   function maintenanceControllerName(ac) {
-    if (ac.id === 'None') return window.EcoTrackMode?.mode==='monitoring' ? 'No AC device assigned' : window.EcoTrackMode?.mode==='both' ? 'No AC device assigned' : 'No controller assigned';
+    if (ac.id === 'None') return 'No AC controller assigned';
     const service = window.EcoTrackAirconSystem?.NodeService;
     const controller = ac.nodeId ? service?.getNode?.(ac.nodeId) : null;
     const name = [controller?.name, ac.nodeName].map(value => String(value || '').trim()).find(value => value &&
@@ -1409,7 +1408,7 @@
   }
 
   function renderMaintenanceDiagnostics(ac) {
-    return [['temp', 'Temp', 'Temperature'], ['signal', 'Wi-Fi', 'Wi-Fi signal'], ['battery', 'Battery', 'Battery']]
+    return [['signal', 'Wi-Fi', 'Wi-Fi signal'], ['battery', 'Battery', 'Battery']]
       .map(([key, label, fullLabel]) => {
         if(key === 'battery' && window.EcoTrackBattery) return `<span data-maintenance-battery="${maintenanceDisplayText(ac.nodeId || '')}" class="eco-maintenance-reading">${window.EcoTrackBattery.markup(window.EcoTrackBattery.read(ac.deviceState))}</span>`;
         const reading = ac.controls?.[key];
@@ -1464,7 +1463,7 @@
       return currentMaintenanceControllers(_nodesAirconCache);
     }
     try {
-      const cached = localStorage.getItem('ecoTrack_aircons_cache');
+      const cached = (window.EcoTrackAccountStorage || localStorage).getItem('ecoTrack_aircons_cache');
       if (cached) {
         const parsed = JSON.parse(cached);
         if (Array.isArray(parsed) && parsed.length > 0) {
@@ -1651,14 +1650,14 @@
           });
 
           try {
-            localStorage.setItem('ecoTrack_aircons_cache', JSON.stringify(_nodesAirconCache));
+            (window.EcoTrackAccountStorage || localStorage).setItem('ecoTrack_aircons_cache', JSON.stringify(_nodesAirconCache));
           } catch (_) { }
 
           if (typeof window.updateReportFilters === 'function') window.updateReportFilters();
           window.dispatchEvent(new CustomEvent('ecotrack:aircons-updated', { detail: _nodesAirconCache }));
         } else {
           _nodesAirconCache = [];
-          localStorage.removeItem('ecoTrack_aircons_cache');
+          (window.EcoTrackAccountStorage || localStorage).removeItem('ecoTrack_aircons_cache');
           if (typeof window.updateReportFilters === 'function') window.updateReportFilters();
           window.dispatchEvent(new CustomEvent('ecotrack:aircons-updated', { detail: [] }));
         }
@@ -1862,7 +1861,7 @@
 
   function getStaffList() {
     try {
-      const stored = localStorage.getItem('ecoTrack_staff');
+      const stored = (window.EcoTrackAccountStorage || localStorage).getItem('ecoTrack_staff');
       if (stored) {
         const parsed = JSON.parse(stored);
         if (Array.isArray(parsed)) {
@@ -1989,7 +1988,7 @@
         if (Array.isArray(staffData) && staffData.length > 0) {
           const activeStaff = staffData.filter(s => s && !s.is_archived && s.status !== 'Archived' && !s.isArchived);
           try {
-            localStorage.setItem('ecoTrack_staff', JSON.stringify(staffData));
+            (window.EcoTrackAccountStorage || localStorage).setItem('ecoTrack_staff', JSON.stringify(staffData));
             if (typeof window.updateReportFilters === 'function') window.updateReportFilters();
             window.dispatchEvent(new CustomEvent('ecotrack:staff-updated', { detail: activeStaff }));
           } catch (e) { }
@@ -2035,7 +2034,7 @@
             console.log('[Maintenance Background Sync] Live update detected from Supabase!');
             _reportsCache = freshNormalized;
             try {
-              localStorage.setItem('ecoTrack_maintenance_reports', JSON.stringify(_reportsCache));
+              (window.EcoTrackAccountStorage || localStorage).setItem('ecoTrack_maintenance_reports', JSON.stringify(_reportsCache));
             } catch (_) { }
 
             if (currentDetailId) {
@@ -2100,7 +2099,7 @@
               }
               _reportsCache = syncReportsWithLinkedRepairs(_reportsCache);
               try {
-                localStorage.setItem('ecoTrack_maintenance_reports', JSON.stringify(_reportsCache));
+                (window.EcoTrackAccountStorage || localStorage).setItem('ecoTrack_maintenance_reports', JSON.stringify(_reportsCache));
               } catch (_) { }
 
               if (currentDetailId && (String(currentDetailId) === String(fresh.id) || !currentDetailId)) {
@@ -2164,7 +2163,7 @@
 
   function getDeletedTypes() {
     try {
-      const stored = JSON.parse(localStorage.getItem('ecoTrack_deleted_types') || '[]');
+      const stored = JSON.parse((window.EcoTrackAccountStorage || localStorage).getItem('ecoTrack_deleted_types') || '[]');
       return Array.isArray(stored) ? stored : [];
     } catch (_) {
       return [];
@@ -2178,7 +2177,7 @@
 
   function getCustomTypes() {
     try {
-      const stored = JSON.parse(localStorage.getItem('ecoTrack_custom_types') || '[]');
+      const stored = JSON.parse((window.EcoTrackAccountStorage || localStorage).getItem('ecoTrack_custom_types') || '[]');
       const deleted = getDeletedTypes();
       return (Array.isArray(stored) ? stored : []).filter(t => !deleted.some(d => d.toLowerCase() === t.toLowerCase()));
     } catch (_) {
@@ -2201,12 +2200,12 @@
     const trimmed = typeName.trim();
     // Un-delete if previously marked as deleted
     const deleted = getDeletedTypes().filter(t => t.toLowerCase() !== trimmed.toLowerCase());
-    localStorage.setItem('ecoTrack_deleted_types', JSON.stringify(deleted));
+    (window.EcoTrackAccountStorage || localStorage).setItem('ecoTrack_deleted_types', JSON.stringify(deleted));
 
     const list = getCustomTypes();
     if (!DEFAULT_MAINTENANCE_TYPES.some(t => t.toLowerCase() === trimmed.toLowerCase()) && !list.some(t => t.toLowerCase() === trimmed.toLowerCase())) {
       list.push(trimmed);
-      localStorage.setItem('ecoTrack_custom_types', JSON.stringify(list));
+      (window.EcoTrackAccountStorage || localStorage).setItem('ecoTrack_custom_types', JSON.stringify(list));
     }
   }
 
@@ -2214,19 +2213,19 @@
     if (!typeName) return;
     const trimmed = typeName.trim();
     const custom = getCustomTypes().filter(t => t.toLowerCase() !== trimmed.toLowerCase());
-    localStorage.setItem('ecoTrack_custom_types', JSON.stringify(custom));
+    (window.EcoTrackAccountStorage || localStorage).setItem('ecoTrack_custom_types', JSON.stringify(custom));
 
     const deleted = getDeletedTypes();
     if (!deleted.some(t => t.toLowerCase() === trimmed.toLowerCase())) {
       deleted.push(trimmed);
-      localStorage.setItem('ecoTrack_deleted_types', JSON.stringify(deleted));
+      (window.EcoTrackAccountStorage || localStorage).setItem('ecoTrack_deleted_types', JSON.stringify(deleted));
     }
   }
 
   const DEFAULT_MAINTENANCE_DESCRIPTIONS = [
-    'Routine AC filter cleaning, deep coil wash, and airflow check',
+    'Routine AC filter cleaning and deep coil wash',
     'Refrigerant pressure optimization and leak detection check',
-    'Thermostat control calibration, ambient temperature audit, and telemetry check',
+    'AC setpoint and controller operation check',
     'Electrical voltage inspection, capacitor testing, and wiring safety check',
     'Condensate drain pan flushing and anti-algae pipe clearing',
     'Fan motor servicing, bearing lubrication, and vibration dampening',
@@ -2237,7 +2236,7 @@
 
   function getDeletedDescriptions() {
     try {
-      const stored = JSON.parse(localStorage.getItem('ecoTrack_deleted_descriptions') || '[]');
+      const stored = JSON.parse((window.EcoTrackAccountStorage || localStorage).getItem('ecoTrack_deleted_descriptions') || '[]');
       return Array.isArray(stored) ? stored : [];
     } catch (_) {
       return [];
@@ -2251,7 +2250,7 @@
 
   function getCustomDescriptions() {
     try {
-      const stored = JSON.parse(localStorage.getItem('ecoTrack_custom_descriptions') || '[]');
+      const stored = JSON.parse((window.EcoTrackAccountStorage || localStorage).getItem('ecoTrack_custom_descriptions') || '[]');
       const deleted = getDeletedDescriptions();
       return (Array.isArray(stored) ? stored : []).filter(d => !deleted.includes(d));
     } catch (_) {
@@ -2267,24 +2266,24 @@
     if (!desc || !desc.trim()) return;
     const trimmed = desc.trim();
     const deleted = getDeletedDescriptions().filter(d => d !== trimmed);
-    localStorage.setItem('ecoTrack_deleted_descriptions', JSON.stringify(deleted));
+    (window.EcoTrackAccountStorage || localStorage).setItem('ecoTrack_deleted_descriptions', JSON.stringify(deleted));
 
     const list = getCustomDescriptions();
     if (!DEFAULT_MAINTENANCE_DESCRIPTIONS.includes(trimmed) && !list.includes(trimmed)) {
       list.push(trimmed);
-      localStorage.setItem('ecoTrack_custom_descriptions', JSON.stringify(list));
+      (window.EcoTrackAccountStorage || localStorage).setItem('ecoTrack_custom_descriptions', JSON.stringify(list));
     }
   }
 
   function deleteDescriptionPreset(desc) {
     if (!desc) return;
     const custom = getCustomDescriptions().filter(d => d !== desc);
-    localStorage.setItem('ecoTrack_custom_descriptions', JSON.stringify(custom));
+    (window.EcoTrackAccountStorage || localStorage).setItem('ecoTrack_custom_descriptions', JSON.stringify(custom));
 
     const deleted = getDeletedDescriptions();
     if (!deleted.includes(desc)) {
       deleted.push(desc);
-      localStorage.setItem('ecoTrack_deleted_descriptions', JSON.stringify(deleted));
+      (window.EcoTrackAccountStorage || localStorage).setItem('ecoTrack_deleted_descriptions', JSON.stringify(deleted));
     }
   }
 
@@ -2295,7 +2294,6 @@
     { name: 'Aircon Cleaning', selected: true },
     { name: 'Filter Cleaning', selected: true },
     { name: 'Temperature Control Inspection', selected: true },
-    { name: 'Rotation Monitoring Inspection', selected: true },
     { name: 'Energy Control Inspection', selected: true },
     { name: 'Control Calibration', selected: false },
     { name: 'Control Wiring Inspection', selected: false }
@@ -2303,10 +2301,13 @@
 
   function getActiveChecklistTemplates() {
     try {
-      const stored = localStorage.getItem('ecoTrack_checklist_templates');
+      const stored = (window.EcoTrackAccountStorage || localStorage).getItem('ecoTrack_checklist_templates');
       if (stored) {
         const parsed = JSON.parse(stored);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          const active = parsed.filter(item => item?.name !== 'Rotation Monitoring Inspection');
+          if (active.length > 0) return active;
+        }
       }
     } catch (_) { }
     return DEFAULT_CHECKLIST_TEMPLATES.map(i => ({ ...i }));
@@ -2314,7 +2315,7 @@
 
   function saveActiveChecklistTemplates(items) {
     try {
-      localStorage.setItem('ecoTrack_checklist_templates', JSON.stringify(items));
+      (window.EcoTrackAccountStorage || localStorage).setItem('ecoTrack_checklist_templates', JSON.stringify(items));
     } catch (_) { }
   }
 
@@ -2434,7 +2435,6 @@
       'Aircon Cleaning',
       'Filter Cleaning',
       'Temperature Control Inspection',
-      'Rotation Monitoring Inspection',
       'Energy Control Inspection',
       'Control Calibration',
       'Control Wiring Inspection'
@@ -2703,7 +2703,7 @@
                   ${selectedAc.state || 'Unavailable'}
                 </span>
               </div>
-              <div class="grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs">
+              <div class="grid grid-cols-2 gap-2 text-xs">
                 <div>
                   <span class="text-[10px] text-gray-500 dark:text-gray-400 block uppercase">Type of Aircon</span>
                   <span class="font-semibold text-gray-800 dark:text-gray-200 text-[11px]">${selectedAc.brand || 'Split Type (Inverter)'}</span>
@@ -2711,12 +2711,6 @@
                 <div>
                   <span class="text-[10px] text-gray-500 dark:text-gray-400 block uppercase">${maintenanceDeviceLabel()} Name</span>
                   <span data-maintenance-controller-name class="font-semibold text-gray-800 dark:text-gray-200 text-[11px] break-words">${maintenanceDisplayText(maintenanceControllerName(selectedAc))}</span>
-                </div>
-                <div>
-                  <span class="text-[10px] text-gray-500 dark:text-gray-400 block uppercase mb-1">${maintenanceDeviceLabel()} Diagnostics</span>
-                  <div class="flex flex-wrap gap-1.5" aria-label="${maintenanceDeviceLabel()} diagnostic readings">
-                    ${renderMaintenanceDiagnostics(selectedAc)}
-                  </div>
                 </div>
               </div>
 
@@ -4047,7 +4041,7 @@
               else _reportsCache.unshift(fresh);
               _reportsCache = syncReportsWithLinkedRepairs(_reportsCache);
               try {
-                localStorage.setItem('ecoTrack_maintenance_reports', JSON.stringify(_reportsCache));
+                (window.EcoTrackAccountStorage || localStorage).setItem('ecoTrack_maintenance_reports', JSON.stringify(_reportsCache));
               } catch (_) { }
               renderDetailModalContent();
               if (activeChecklistReportId) {
@@ -4107,7 +4101,7 @@
             else _reportsCache.unshift(fresh);
             _reportsCache = syncReportsWithLinkedRepairs(_reportsCache);
             try {
-              localStorage.setItem('ecoTrack_maintenance_reports', JSON.stringify(_reportsCache));
+              (window.EcoTrackAccountStorage || localStorage).setItem('ecoTrack_maintenance_reports', JSON.stringify(_reportsCache));
             } catch (_) { }
             if (currentDetailId === reportId) renderDetailModalContent();
           }
@@ -4131,16 +4125,6 @@
   // ===================================================================
   // 3.1. CHECKLIST ITEM MODAL (MATCHING MOBILE/TASK FORM SPEC)
   // ===================================================================
-
-  const TASK_DESCRIPTIONS = {
-    'Aircon Cleaning': 'Deep clean the evaporator and condenser coils, drain pan, blower wheel, and outer housing to ensure optimal airflow and hygienic operation.',
-    'Filter Cleaning': 'Inspect and thoroughly clean air filter meshes, remove accumulated dust, and check for tears, blockage, or frame deformities.',
-    'Temperature Control Inspection': 'Inspect thermal control probe, check calibration against ambient standards, and verify telemetry reading stability.',
-    'Rotation Monitoring Inspection': 'Check free rotation, clean the disc and optical gap, and confirm the sensor detects wheel rotation.',
-    'Energy Control Inspection': 'Verify CT clamps, voltage input terminals, and power telemetry logging for real-time energy calculation.',
-    'Control Calibration': 'Zero-offset calibration and multi-point test verification against ambient laboratory references.',
-    'Control Wiring Inspection': 'Check physical cable integrity, crimp connections, signal shielding, and terminal screw torque.'
-  };
 
   let activeChecklistReportId = null;
   let activeChecklistTaskId = null;
@@ -4597,23 +4581,16 @@
       return;
     }
 
-    // STRICT ISOLATION: Rework reports (RWK) must NEVER access standard checklist modal (ecoChecklistItemModal)
-    // Only MR (Routine/Preventive) and REP (Corrective Repair) reports use ecoChecklistItemModal.
     const isRework = (report.id && String(report.id).toUpperCase().startsWith('RWK')) ||
                      report.type === 'Maintenance Rework' ||
                      Boolean(report.isRework);
-    if (isRework) {
-      console.log('[EcoTrack] Redirecting rework report task to dedicated ecoReworkTaskModal:', report.id, taskId);
-      openReworkTaskModal(report.id, taskId);
-      return;
-    }
+    if (isRework) return;
 
     if (!Array.isArray(report.tasks) || report.tasks.length === 0) {
       report.tasks = [
         { id: 1, name: 'Aircon Cleaning', status: 'Not Started', notes: '', updated: 'Today' },
         { id: 2, name: 'Filter Cleaning', status: 'Not Started', notes: '', updated: 'Today' },
         { id: 3, name: 'Temperature Control Inspection', status: 'Not Started', notes: '', updated: 'Today' },
-        { id: 4, name: 'Rotation Monitoring Inspection', status: 'Not Started', notes: '', updated: 'Today' },
         { id: 5, name: 'Energy Control Inspection', status: 'Not Started', notes: '', updated: 'Today' }
       ];
     }
@@ -5448,19 +5425,6 @@
   }
 
   // ===================================================================
-  // 3B. REWORK CONTROLLERS REMOVED (STANDARDIZED TO REPAIR & MAINTENANCE)
-  // ===================================================================
-  function injectReworkModalHTML() {}
-  function openReworkModal() {}
-  function closeReworkModal() {}
-  function renderReworkModalContent() {}
-  function submitRework() {}
-  function injectReworkTaskModalHTML() {}
-  function openReworkTaskModal() {}
-  function closeReworkTaskModal() {}
-  function renderReworkTaskModalContent() {}
-
-  // ===================================================================
   // 3C. CORRECTIVE REPAIR TASK MODAL CONTROLLER
   // ===================================================================
 
@@ -5680,7 +5644,7 @@
             if (idx !== -1) _reportsCache[idx] = fresh;
             else _reportsCache.unshift(fresh);
             try {
-              localStorage.setItem('ecoTrack_maintenance_reports', JSON.stringify(_reportsCache));
+              (window.EcoTrackAccountStorage || localStorage).setItem('ecoTrack_maintenance_reports', JSON.stringify(_reportsCache));
             } catch (_) { }
 
             if (String(activeRepairReportId) === String(actualId)) {
@@ -6414,7 +6378,7 @@
       // Fast local save & optimistic UI update
       _reportsCache = syncReportsWithLinkedRepairs(deduplicateReports(reports.map(normalizeReport).filter(Boolean)));
       try {
-        localStorage.setItem('ecoTrack_maintenance_reports', JSON.stringify(_reportsCache));
+        (window.EcoTrackAccountStorage || localStorage).setItem('ecoTrack_maintenance_reports', JSON.stringify(_reportsCache));
         window.dispatchEvent(new Event('storage'));
         if (typeof window.resetPageReportFilters === 'function') {
           window.resetPageReportFilters(true);
@@ -6946,16 +6910,6 @@
   }
 
   // ===================================================================
-  // 3.9. EDIT REWORK ORDER REMOVED
-  // ===================================================================
-  function openEditReworkModal() {}
-  function closeEditReworkModal() {}
-  function injectEditReworkModalHTML() {}
-  function renderEditReworkModalContent() {}
-  function saveEditReworkModal() {}
-  function cycleReworkTaskStatus() {}
-
-  // ===================================================================
   // 3.10. DEDICATED CORRECTIVE REPAIR DETAIL MODAL VIEW (REP)
   // ===================================================================
 
@@ -7075,7 +7029,7 @@
       </section>
       <!-- 2. TARGET UNIT & ASSIGNMENT STRIP (THE WHERE) -->
       <div class="eco-repair-metadata">
-        <div class="eco-repair-panel"><span class="eco-repair-label">AC device</span><strong>${maintenanceDisplayText(equipment.controllerName)}</strong><p>${maintenanceDisplayText(equipment.location)}</p></div>
+        <div class="eco-repair-panel"><span class="eco-repair-label">AC controller</span><strong>${maintenanceDisplayText(equipment.controllerName)}</strong><p>${maintenanceDisplayText(equipment.location)}</p></div>
         <div class="eco-repair-panel"><span class="eco-repair-label">Aircon type</span><strong>${maintenanceDisplayText(equipment.airconType)}</strong><p>${maintenanceDisplayText(aircon.state || 'Unavailable')}</p></div>
         <div class="eco-repair-panel"><span class="eco-repair-label">Assigned technician</span><strong>${maintenanceDisplayText(report.staffName || 'Unassigned')}</strong><p>Due ${maintenanceDisplayText(report.dueDate || 'ASAP')}</p></div>
       </div>
@@ -7183,11 +7137,6 @@
     });
   }
 
-  // ===================================================================
-  // 3.11. REWORK DETAIL VIEW REMOVED
-  // ===================================================================
-  function renderReworkDetailModalContent() {}
-
   function injectDetailModalHTML() {
     if (document.getElementById('ecoReportDetailModal')) return;
 
@@ -7249,7 +7198,6 @@
         const tRepair = getRepairReportForTask(report, t, reports);
         if (tRepair) {
           t.linkedRepairId = tRepair.id;
-          const tDone = isRepairReportDone(tRepair);
           const tVerified = isRepairReportVerified(tRepair);
           if (tVerified) {
             t.status = 'Completed';
@@ -8386,7 +8334,7 @@
     });
     _reportsCache = reports;
     try {
-      localStorage.setItem('ecoTrack_maintenance_reports', JSON.stringify(reports));
+      (window.EcoTrackAccountStorage || localStorage).setItem('ecoTrack_maintenance_reports', JSON.stringify(reports));
       window.dispatchEvent(new Event('storage'));
       refreshPageReportsView();
       window.dispatchEvent(new CustomEvent('ecotrack:reports-updated', { detail: _reportsCache }));
@@ -8418,12 +8366,12 @@
   function init() {
     // Purge duplicate and mock/test reports from localStorage on startup
     try {
-      const stored = localStorage.getItem('ecoTrack_maintenance_reports');
+      const stored = (window.EcoTrackAccountStorage || localStorage).getItem('ecoTrack_maintenance_reports');
       if (stored) {
         const parsed = JSON.parse(stored);
         if (Array.isArray(parsed)) {
           const clean = deduplicateReports(parsed.map(normalizeReport).filter(r => r && !isMockOrTestReport(r)));
-          localStorage.setItem('ecoTrack_maintenance_reports', JSON.stringify(clean));
+          (window.EcoTrackAccountStorage || localStorage).setItem('ecoTrack_maintenance_reports', JSON.stringify(clean));
         }
       }
     } catch (_) { }

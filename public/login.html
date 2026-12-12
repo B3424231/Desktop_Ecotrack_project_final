@@ -19,6 +19,7 @@
       @media (prefers-reduced-motion: reduce) { .session-startup-spinner { animation: none; } }
     </style>
   <script src="./js/device-labels.js?v=1"></script>
+  <script src="./js/account-storage.js"></script>
   <script src="./js/app-mode.js?v=8"></script>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -276,62 +277,6 @@
                         Manage AC settings, schedules and controllers in one place.
                     </p>
 
-                    <!-- Feature Bullets (3 items) -->
-                    <div class="flex flex-col gap-2.5 sm:gap-3">
-                        
-                        <!-- Feature 1: Universal Aircon Control -->
-                        <div class="feature-item flex items-center gap-3.5 transition-transform">
-                            <div class="feature-icon-wrapper w-8 h-8 sm:w-9 sm:h-9">
-                                <svg class="w-4 h-4 sm:w-4.5 sm:h-4.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                                    <circle cx="12" cy="12" r="10"></circle>
-                                    <polyline points="12 6 12 12 16 14"></polyline>
-                                </svg>
-                            </div>
-                            <span class="text-xs sm:text-sm font-semibold text-slate-100">
-                                Dynamic Aircon Control & Monitoring
-                            </span>
-                        </div>
-
-                        <!-- Feature 2: Universal IR Remote Control -->
-                        <div class="feature-item flex items-center gap-3.5 transition-transform">
-                            <div class="feature-icon-wrapper w-8 h-8 sm:w-9 sm:h-9">
-                                <svg class="w-4 h-4 sm:w-4.5 sm:h-4.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                                    <rect x="5" y="2" width="14" height="20" rx="3"></rect>
-                                    <line x1="12" y1="18" x2="12.01" y2="18" stroke-width="3"></line>
-                                    <circle cx="9" cy="7" r="1"></circle>
-                                    <circle cx="15" cy="7" r="1"></circle>
-                                    <circle cx="9" cy="11" r="1"></circle>
-                                    <circle cx="15" cy="11" r="1"></circle>
-                                </svg>
-                            </div>
-                            <span class="text-xs sm:text-sm font-semibold text-slate-100">
-                                Universal IR Remote Control & Learning
-                            </span>
-                            </span>
-                        </div>
-
-                        <!-- Feature 3: AI Energy Prediction -->
-                        <div class="feature-item flex items-center gap-3.5 transition-transform">
-                            <div class="feature-icon-wrapper w-8 h-8 sm:w-9 sm:h-9">
-                                <svg class="w-4 h-4 sm:w-4.5 sm:h-4.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                                    <rect x="4" y="4" width="16" height="16" rx="2"></rect>
-                                    <path d="M9 9h6v6H9z"></path>
-                                    <line x1="9" y1="1" x2="9" y2="4"></line>
-                                    <line x1="15" y1="1" x2="15" y2="4"></line>
-                                    <line x1="9" y1="20" x2="9" y2="23"></line>
-                                    <line x1="15" y1="20" x2="15" y2="23"></line>
-                                    <line x1="20" y1="9" x2="23" y2="9"></line>
-                                    <line x1="20" y1="15" x2="23" y2="15"></line>
-                                    <line x1="1" y1="9" x2="4" y2="9"></line>
-                                    <line x1="1" y1="15" x2="4" y2="15"></line>
-                                </svg>
-                            </div>
-                            <span class="text-xs sm:text-sm font-semibold text-slate-100">
-                                AI Energy Prediction
-                            </span>
-                        </div>
-
-                    </div>
                 </div>
 
                 <!-- RIGHT COLUMN: GLASSMORPHIC AUTH CARD -->
@@ -350,7 +295,7 @@
                         <!-- Card Welcome Title & Subtitle -->
                         <div class="text-center mb-4">
                             <h2 id="card-main-title" class="eco-primary-text text-xl sm:text-2xl font-bold text-white mb-1">
-                                Welcome back!
+                                Sign in
                             </h2>
                             <p id="form-subtitle" class="text-xs text-slate-400">
                                 Enter your credentials to access your EcoTrack account.
@@ -413,7 +358,6 @@
                                     <input type="checkbox" id="remember-me" name="remember" class="custom-checkbox">
                                     <span class="text-xs font-medium text-slate-300">Remember me</span>
                                 </label>
-                                <span class="text-[11px] text-teal-300/80 font-medium">Desktop v2.4</span>
                             </div>
 
                             <!-- Sign In Gradient Pill Button -->
@@ -428,7 +372,7 @@
                             <div class="mt-3.5 text-center text-xs text-slate-300">
                                 New to EcoTrack?
                                 <a href="#" id="show-register-btn" class="font-bold text-teal-400 hover:text-cyan-300 transition-colors ml-1">
-                                    Register as an Administrator
+                                    Create administrator account
                                 </a>
                             </div>
                         </form>
@@ -465,6 +409,20 @@
                                     <input type="email" id="reg-email" name="email" placeholder="name@example.com" required autocomplete="email" maxlength="254"
                                         class="auth-input-field w-full rounded-xl pl-10 pr-4 py-2 text-xs sm:text-sm font-medium placeholder-slate-400">
                                 </div>
+                            </div>
+
+                            <div class="mb-2.5">
+                                <label for="reg-workspace-mode" class="block text-xs font-semibold text-slate-300 mb-1">Workspace</label>
+                                <select id="reg-workspace-mode" class="auth-input-field w-full rounded-xl px-3 py-2 text-sm">
+                                    <option value="create">Create a new workspace</option>
+                                    <option value="join">Join with an invitation</option>
+                                </select>
+                                <label class="mt-2 text-xs font-semibold text-slate-300">Workspace name
+                                    <input id="reg-workspace-name" type="text" minlength="2" maxlength="120" required class="auth-input-field mt-1 w-full rounded-xl px-3 py-2 text-sm">
+                                </label>
+                                <label class="hidden mt-2 text-xs font-semibold text-slate-300">Invitation code
+                                    <input id="reg-invite-code" type="text" maxlength="64" pattern="[A-Fa-f0-9]{64}" spellcheck="false" autocapitalize="none" autocomplete="off" disabled class="auth-input-field mt-1 w-full rounded-xl px-3 py-2 text-sm">
+                                </label>
                             </div>
 
                             <div class="mb-2.5">
@@ -518,6 +476,8 @@
                                     <path stroke-linecap="round" stroke-linejoin="round" d="M14 5l7 7m0 0l-7 7m7-7H3" />
                                 </svg>
                             </button>
+
+                            <button type="button" id="show-registration-verification" class="mt-3 text-sm font-bold text-teal-400">Verify an existing registration</button>
 
                             <!-- Bottom Link to Login -->
                             <div class="mt-3.5 text-center text-xs text-slate-300">
@@ -621,7 +581,22 @@
         </div>
     </div>
 
-    <script src="js/admin-registration.js?v=2"></script>
+    <dialog id="registration-verification" class="w-[min(92vw,28rem)] rounded-2xl border border-slate-600 bg-slate-900 p-6 text-slate-100 backdrop:bg-black/70" aria-labelledby="registration-verification-title">
+        <h2 id="registration-verification-title" class="mb-3 text-xl font-bold">Verify administrator email</h2>
+        <form id="registration-verification-form" class="grid gap-3">
+            <label for="registration-verification-email">Email address</label>
+            <input id="registration-verification-email" class="auth-input-field rounded-xl px-3 py-2" type="email" autocomplete="email" required maxlength="254">
+            <label for="registration-verification-code">Email verification code</label>
+            <input id="registration-verification-code" class="auth-input-field rounded-xl px-3 py-2" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6,10}" maxlength="10" required>
+            <p id="registration-verification-status" role="status" class="text-sm text-slate-300"></p>
+            <button class="btn-gradient-submit rounded-xl px-4 py-2 font-bold" type="submit">Verify email</button>
+            <div class="flex justify-between gap-3 text-sm">
+                <button type="button" id="resend-registration-code" class="font-bold text-teal-400">Send a new code</button>
+                <button type="button" id="close-registration-verification">Close</button>
+            </div>
+        </form>
+    </dialog>
+    <script src="js/admin-registration.js?v=3"></script>
     <script src="js/password-recovery.js?v=1"></script>
     <script src="js/login.js?v=8"></script>
 </body>

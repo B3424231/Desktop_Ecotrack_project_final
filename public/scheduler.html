@@ -4,25 +4,26 @@
 <head>
   <script src="./js/battery-status.js?v=1"></script>
   <script src="./js/device-labels.js?v=1"></script>
+  <script src="./js/account-storage.js"></script>
   <script src="./js/app-mode.js?v=8"></script>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>AC Device Scheduler - EcoTrack</title>
+  <title>Schedules - EcoTrack</title>
   <script src="./vendor/tailwindcss.js"></script>
   <script>
     tailwind.config = {
       darkMode: 'class'
     }
   </script>
-  <link rel="stylesheet" href="./styles.css?v=70"><link rel="stylesheet" href="./css/sensor-workspace.css?v=17"><link rel="stylesheet" href="./css/device-scheduler.css?v=6">
-  <link rel="stylesheet" href="./css/ac-command-schedules.css?v=2">
+  <link rel="stylesheet" href="./styles.css?v=70"><link rel="stylesheet" href="./css/sensor-workspace.css?v=17"><link rel="stylesheet" href="./css/device-scheduler.css?v=8">
+  <link rel="stylesheet" href="./css/ac-command-schedules.css?v=3">
   <script src="./js/page-state.js?v=1"></script>
   <script src="./js/sidebar.js?v=2"></script>
   <script src="./js/sidebar-loader.js?v=33"></script>
   <script src="./js/icons.js"></script>
   <script src="./js/eco-network.js"></script>
   <script src="./js/eco-data-bus.js"></script>
-  <script src="./js/skeletons.js"></script>
+  <script src="./js/skeletons.js?v=3"></script>
   <script src="./js/maintenance-modal.js?v=80"></script>
   <link rel="stylesheet" href="./css/location-cabinet.css?v=2">
 </head>
@@ -39,7 +40,7 @@
             height="24" fill="none" stroke="currentColor" stroke-width="1.5" class="text-[#10b981]">
             <circle cx="12" cy="12" r="10" />
             <polyline points="12 6 12 12 16 14" />
-          </svg>AC Device Scheduler</h2><div class="sensor-actions"><span id="sensorConnection" class="sensor-status" role="status"></span><button type="button" id="sensorMenu" class="sensor-button sensor-menu" aria-label="Open navigation" aria-controls="sidebar" aria-expanded="false">Menu</button><button type="button" id="schedulerRefresh" class="sensor-button" aria-label="Refresh device schedules" title="Refresh device schedules"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5M6.1 7a7 7 0 0 1 11.5-2L20 8M4 16l2.4 3A7 7 0 0 0 18 17"/></svg></button></div>
+          </svg>Schedules</h2><div class="sensor-actions"><span id="sensorConnection" class="sensor-status" role="status"></span><button type="button" id="sensorMenu" class="sensor-button sensor-menu" aria-label="Open navigation" aria-controls="sidebar" aria-expanded="false">Menu</button><button type="button" id="schedulerRefresh" class="sensor-button" aria-label="Refresh device schedules" title="Refresh device schedules"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5M6.1 7a7 7 0 0 1 11.5-2L20 8M4 16l2.4 3A7 7 0 0 0 18 17"/></svg></button></div>
 
       </header>
 
@@ -64,12 +65,12 @@
                 width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.5" class="text-cyan-400">
                 <path d="M12 2L2 7v10c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V7l-10-5z" />
                 <path d="M12 12l-8-4.3 8-4.3 8 4.3" />
-              </svg>AC Device Schedules</h3>
+              </svg>Schedules</h3>
           </div>
 
-          <div class="acs-tabs" role="tablist" aria-label="Schedule type"><button type="button" role="tab" id="acs-hours-tab" aria-controls="acs-hours" aria-selected="true">Device hours</button><button type="button" role="tab" id="acs-commands-tab" aria-controls="acs-commands" aria-selected="false">Command schedules</button></div>
+          <div class="acs-tabs" role="tablist" aria-label="Schedule type"><button type="button" role="tab" id="acs-hours-tab" aria-controls="acs-hours" aria-selected="true">Controller reporting hours</button><button type="button" role="tab" id="acs-commands-tab" aria-controls="acs-commands" aria-selected="false">Scheduled AC actions</button></div>
           <div id="acs-hours" class="acs-panel" role="tabpanel" aria-labelledby="acs-hours-tab" style="display:flex;flex-direction:column">
-          <p id="schedulerScrollHint" class="scheduler-scroll-hint">Scroll horizontally to edit wake/sleep times and send interval.<span class="scheduler-pin-hint"> Device name and Apply stay visible.</span></p>
+          <p id="schedulerScrollHint" class="scheduler-scroll-hint">Choose when the controller wakes, sleeps, and sends readings.</p>
 
           <!-- Table Wrapper with Scroll -->
           <div class="eco-table-frame flex-1 overflow-auto scheduler-table-scroll" tabindex="0" role="region" aria-label="Device schedule settings" aria-describedby="schedulerScrollHint">
@@ -77,7 +78,7 @@
               <thead class="sched-table-header sticky top-0">
                 <tr class="text-left text-xs font-bold uppercase tracking-widest">
                   <th scope="col" class="px-6 py-4 whitespace-nowrap rounded-tl-xl">Aircon Name</th>
-                  <th scope="col" class="px-6 py-4 whitespace-nowrap">AC Device Name</th>
+                  <th scope="col" class="px-6 py-4 whitespace-nowrap">AC Controller Name</th>
                   <th scope="col" class="px-6 py-4 whitespace-nowrap">Attached Aircon Type</th>
                   <th scope="col" data-controller-schedule-field class="px-6 py-4 whitespace-nowrap">Target Temp</th>
                   <th scope="col" data-controller-schedule-field class="px-6 py-4 whitespace-nowrap">Control Mode</th>
@@ -91,7 +92,7 @@
               </thead>
               <tbody id="schedulerTableBody" class="divide-y divide-gray-200 dark:divide-white/5 bg-white dark:bg-transparent text-gray-800 dark:text-gray-200">
                 <!-- AC Controls will be dynamically inserted here -->
-                <tr class="text-center bg-white dark:bg-transparent">
+                <tr class="scheduler-empty-row text-center bg-white dark:bg-transparent">
                   <td colspan="11" class="px-4 py-16 text-center">
                     <div class="flex flex-col items-center justify-center max-w-sm mx-auto">
                       <div class="w-14 h-14 rounded-2xl bg-emerald-500/10 dark:bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30 flex items-center justify-center mb-3 shadow-xs">
@@ -130,6 +131,33 @@
     </main>
   </div>
 
+  <template id="schedulerLocationLoading">
+    <div class="eco-location-building-group" aria-hidden="true" inert>
+      <div class="eco-location-building"><div class="eco-skeleton h-4 w-24 rounded"></div></div>
+      <div class="eco-location-floors"><div class="eco-location-floor">
+        <div class="eco-location-floor-heading"><div class="eco-skeleton h-3 w-16 rounded"></div></div>
+        <div class="eco-location-rooms"><div class="eco-location-room">
+          <div class="eco-skeleton h-3 w-20 rounded"></div><div class="eco-skeleton mt-2 h-3 w-28 rounded"></div>
+        </div></div>
+      </div></div>
+    </div>
+  </template>
+  <template id="schedulerFieldsLoading">
+    <tr class="sched-table-row scheduler-loading-row" aria-hidden="true">
+      <td><div class="eco-skeleton"></div></td>
+      <td><div class="eco-skeleton"></div><div class="eco-skeleton mt-2"></div></td>
+      <td><div class="eco-skeleton"></div></td>
+      <td data-controller-schedule-field><div class="eco-skeleton"></div></td>
+      <td data-controller-schedule-field><div class="eco-skeleton"></div></td>
+      <td data-controller-schedule-field><div class="eco-skeleton"></div></td>
+      <td><div class="eco-skeleton"></div></td>
+      <td><div class="eco-skeleton"></div></td>
+      <td><div class="eco-skeleton"></div></td>
+      <td><div class="eco-skeleton"></div></td>
+      <td><div class="eco-skeleton"></div></td>
+    </tr>
+  </template>
+
   <!-- GLOBAL NOTIFICATION POPUP -->
   <div id="globalNotificationDialog"
     style="display: none; position: fixed; top: 1.25rem; left: 1.25rem; background: transparent !important; background-color: transparent !important; z-index: 99999; pointer-events: none; max-width: 28rem; width: calc(100% - 2.5rem);"
@@ -166,13 +194,13 @@
     }
   </script>
   <script src="./js/supabase-client.js"></script>
-  <script src="./js/hardware-cloud.js?v=13"></script>
-  <script src="./js/aircon-system.js?v=27"></script>
+  <script src="./js/hardware-cloud.js?v=14"></script>
+  <script src="./js/aircon-system.js?v=29"></script>
   <script src="./js/node-sync.js"></script>
   <script src="./js/shared.js"></script>
   <script src="./js/global-notifications.js?v=2"></script>
   <script src="./js/sidebar.js"></script>
-  <script src="./js/scheduler.js?v=31"></script><script src="./js/device-scheduler.js?v=8"></script><script src="./js/ac-command-schedules.js?v=2"></script><button type="button" id="sensorBackdrop" class="sensor-backdrop" aria-label="Close navigation"></button>
+  <script src="./js/scheduler.js?v=33"></script><script src="./js/device-scheduler.js?v=8"></script><script src="./js/ac-command-schedules.js?v=3"></script><button type="button" id="sensorBackdrop" class="sensor-backdrop" aria-label="Close navigation"></button>
 </body>
 
 </html>

@@ -62,10 +62,11 @@
             if (plan.fan) { delete settings.fan_command;settings.fan=plan.fan; }
             if (typeof context.predict!=='function') throw Error('The controller prediction service is unavailable.');
             const key=JSON.stringify(settings);
-            if (!cache.has(key)) cache.set(key,Promise.resolve().then(()=>context.predict(settings,{signal:options.signal})));
+            if (!cache.has(key)) cache.set(key,Promise.resolve().then(()=>context.predict(settings,{signal:options.signal,model:context.modelId})));
             const prediction=await cache.get(key);
             if (!finite(prediction.kwh) || prediction.kwh<0 || prediction.output_unit!=='kWh' || prediction.horizon_hours!==1) throw Error('The model did not return a one-hour energy estimate.');
-            rate=prediction.kwh;model='Extra Trees';settings=prediction.settings || settings;reason=null;
+            if(context.modelId&&prediction.model&&context.modelId!==prediction.model)throw Error('The service did not return the selected model. Reload the backend and retry.');
+            rate=prediction.kwh;model=({extra_trees:'Extra Trees',random_forest:'Random Forest',xgboost:'XGBoost'})[prediction.model || context.modelId] || 'Extra Trees';settings=prediction.settings || settings;reason=null;
           }
         } catch(error) { if (options.signal?.aborted) throw error;reason=error.message; }
         outcomes[index]={id:device.id,name:device.name,rate,settings,model,coverage,reason,kwh:plannedHours===0?0:finite(rate)?rate*plannedHours:null};
@@ -77,7 +78,7 @@
     const kwh=complete?rows.reduce((sum,row)=>sum+row.kwh,0):null;
     return {source,available:complete,from:plan.from,to:plan.to,scope:plan.device?devices[0].name:context.scope || 'Selected AC units',hoursPerDay:Number(plan.hours),operatingDays:plan.days,
       plannedUnitHours:plannedHours*devices.length,deviceCount:devices.length,tariff,kwh,cost:kwh!==null && tariff!==null?kwh*tariff:null,rows,devices:outcomes,
-      reference:context.reference || '',generated:new Date().toISOString(),basis:source==='sensor'?(context.basis || 'Historical modeled draw held constant over planned AC hours'):'One-hour control-model estimate scaled by planned AC hours',
+      model:context.modelId || 'extra_trees',reference:context.reference || '',generated:new Date().toISOString(),basis:source==='sensor'?(context.basis || 'Historical modeled draw held constant over planned AC hours'):'One-hour '+({extra_trees:'Extra Trees',random_forest:'Random Forest',xgboost:'XGBoost'}[context.modelId] || 'control-model')+' estimate scaled by planned AC hours',
       limitation:source==='sensor'?(context.limitation || 'Conditional projection from covered sensor history; future temperatures and consumption are not forecast by the sensor model.'):'Conditional reference-model projection; planned hours do not confirm future AC operation.',
       reason:complete?(tariff===null?'Set the electricity tariff to estimate cost.':''):outcomes.filter(device=>device.reason).map(device=>device.name+': '+device.reason).join(' ')};
   }
@@ -86,105 +87,140 @@
     for(const node of nodes || []) {
       const key=node.aircon_id || node.id;
       if (!grouped.has(key)) grouped.set(key,{id:key,name:node.aircon_name || node.name,referenceKwh:0,referenceSeconds:0,referenceModel:energy?.model==='extra_trees'?'Extra Trees · recorded AC settings':null,missing:false});
-      const item=grouped.get(key),reading=energy?.available && (energy.devices || []).find(device=>device.node_id===node.id && device.aircon_id===node.aircon_id);
+      const identities = [node.id,node.monitoring_id,node.cloud_node_id].filter(Boolean);
+      const item=grouped.get(key),reading=energy?.available && (energy.devices || []).find(device=>identities.includes(device.node_id) && device.aircon_id===node.aircon_id);
       if (reading && finite(reading.energy_kwh) && reading.energy_kwh>=0 && finite(reading.estimated_seconds) && reading.estimated_seconds>0) {
         item.referenceKwh+=reading.energy_kwh;item.referenceSeconds+=reading.estimated_seconds;
       } else item.missing=true;
     }
     return [...grouped.values()].map(item=>item.referenceSeconds>0 ? item : {...item,referenceKwh:null,referenceSeconds:null,reason:'No eligible model coverage in the selected history.'});
   }
-  let adapter=null,draft=null,touched=false,dialog=null,version=0,timer=null,abort=null,returnFocus=null,last=null,contextKey=null;
+  let adapter=null,draft=null,touched=false,panel=null,version=0,timer=null,abort=null,last=null,contextKey=null,forecastChart=null,comparisonChart=null;
+  function destroyChart(){forecastChart?.destroy();forecastChart=null;comparisonChart?.destroy();comparisonChart=null;}
   const $=id=>root.document?.getElementById(id);
+  const mounted=()=>!!panel?.isConnected;
+  const newPlan=()=>({period:'week',...periodRange('week'),device:'',hours:'',days:'everyday',target:'',mode:'',fan:''});
   function readPlan() {
     return {...draft,device:$('futureDevice').value,from:$('futureFrom').value,to:$('futureTo').value,hours:$('futureHours').value,days:$('futureDays').value,target:$('futureTarget')?.value ?? '',mode:$('futureMode')?.value ?? '',fan:$('futureFan')?.value ?? ''};
   }
   function context() { const data=adapter.context();return {...data,source:adapter.source}; }
   const energyIcon='<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m13 2-9 12h7l-1 8 10-12h-7l1-8Z"/></svg>';
   function resetResult(message, empty = false) {
+    destroyChart();
     last=null;
     if (!$('futureResult')) return;
     $('futureResult').setAttribute('aria-busy','false');
-    $('futureResult').innerHTML='<div class="fc-state'+(empty?'':' fc-state-notice')+'"><span class="fc-state-icon" aria-hidden="true">'+(empty?energyIcon:'!')+'</span><h3>'+(empty?'Plan your energy use':'Check your forecast details')+'</h3><p>'+esc(message)+'</p>'+(empty?'<small>Your estimate will appear here automatically.</small>':'')+'</div>';
+    $('futureResult').innerHTML='<div class="fc-state'+(empty?'':' fc-state-notice')+'"><span class="fc-state-icon" aria-hidden="true">'+(empty?energyIcon:'!')+'</span><h3>'+(empty?'Plan your energy use':'Check your forecast details')+'</h3><p>'+esc(message)+'</p>'+(empty?'<small>Your results will appear here automatically.</small>':'')+'</div>';
+    $('futureResultStatus').textContent=empty?'Enter planned hours':'Check inputs';
     $('futurePdfNote').textContent='Results will be included in the page’s PDF and Excel exports.';
   }
   function prepareUpdate() {
+    destroyChart();
     try { planDays(draft); }
     catch(error) { resetResult(error.message,draft.hours==='' && /planned AC hours/.test(error.message));return false; }
     last=null;
     $('futureResult').setAttribute('aria-busy','true');
+    $('futureResultStatus').textContent='Calculating…';
     $('futureResult').innerHTML='<div class="fc-state fc-state-loading"><span class="fc-spinner" aria-hidden="true"></span><h3>Generating energy forecast…</h3><p>Please wait while we estimate energy use and cost for your planned AC operation.</p><small>Results will appear here when ready.</small></div>';
     $('futurePdfNote').textContent='Your forecast is being calculated.';
     return true;
   }
   function renderResult(result) {
+    const dailyOpen = $('futureResult').querySelector('.fc-daily')?.open;
+    const modelsOpen = $('futureResult').querySelector('.fc-model-comparison')?.open;
+    destroyChart();
     last=result;
-    const cells=[['PREDICTED ENERGY',number(result.kwh,3)+' kWh'],['ESTIMATED COST',money(result.cost)],['PLANNED AC UNIT-HOURS',number(result.plannedUnitHours,2)+' hrs'],['AC UNITS INCLUDED',result.deviceCount]];
+    $('futureResult').dataset.model=result.model;
+    $('futureResultStatus').textContent=result.available?'Prediction ready':'Inputs unavailable';
+    const cells=[['PREDICTED ENERGY',number(result.kwh,3)+' kWh'],['PROJECTED COST',money(result.cost)],['PLANNED AC UNIT-HOURS',number(result.plannedUnitHours,2)+' hrs'],['AC UNITS INCLUDED',result.deviceCount]];
     const max=Math.max(1,...result.rows.map(row=>row.kwh || 0)),stride=Math.max(1,Math.ceil(result.rows.length/31));
     const bars=result.rows.filter((_,index)=>index%stride===0).map(row=>'<div class="fc-bar-column"><span>'+esc(number(row.kwh,2))+'</span><i style="height:'+Math.max(0,(row.kwh || 0)/max*110)+'px"></i><small>'+esc(row.date.slice(5))+'</small></div>').join('');
-    $('futureResult').innerHTML='<div class="fc-kpis">'+cells.map(([label,value])=>'<section><small>'+label+'</small><strong>'+esc(value)+'</strong></section>').join('')+'</div>'+
-      '<p class="fc-basis">'+esc(result.basis)+(result.reference?' · '+esc(result.reference):'')+'</p>'+
+    $('futureResult').innerHTML='<p class="fc-result-range">'+esc(result.from)+' → '+esc(result.to)+' · '+esc(result.scope)+'</p><div class="fc-kpis">'+cells.map(([label,value])=>'<section><small>'+label+'</small><strong>'+esc(value)+'</strong></section>').join('')+'</div>'+
+      '<p class="fc-basis">'+esc(({extra_trees:'Extra Trees',random_forest:'Random Forest',xgboost:'XGBoost'})[result.model] || result.basis)+' · '+number(result.hoursPerDay)+' hours / day</p>'+
       (result.reason?'<p class="fc-message" role="status">'+esc(result.reason)+'</p>':'')+
-      '<div class="fc-results-grid"><section class="fc-panel"><h3>Forecast Energy</h3>'+(result.available?'<div class="fc-chart" role="img" aria-label="Projected energy by date, in kWh">'+bars+'</div>':'<div class="fc-empty">No complete estimate available</div>')+'</section>'+
-      '<section class="fc-panel"><h3>Daily Cost Breakdown</h3><div class="fc-table-scroll"><table><thead><tr><th>Date</th><th>Planned hours / AC</th><th>Energy</th><th>Est. cost</th></tr></thead><tbody>'+result.rows.map(row=>'<tr><td>'+row.date+'</td><td>'+number(row.hours)+'</td><td>'+number(row.kwh,3)+' kWh</td><td>'+money(row.cost)+'</td></tr>').join('')+'</tbody><tfoot><tr><th>Total</th><td></td><th>'+number(result.kwh,3)+' kWh</th><th>'+money(result.cost)+'</th></tr></tfoot></table></div></section></div>';
+      '<details class="fc-panel fc-daily"><summary>Daily planned use</summary><div class="fc-results-grid"><section class="fc-panel"><div class="fc-panel-heading"><h3>Forecast Energy</h3>'+(root.EcoTrackChartHelp?.markup('Forecast energy','Compare predicted kWh for each planned day. Bars use your selected model, AC settings and hours. Hover for values. Planned use is separate from recorded usage.')||'')+'</div>'+(result.available?'<div class="fc-chart" role="img" aria-label="Projected energy by date, in kWh">'+(typeof root.Chart==='function'?'<canvas id="futureEnergyChart" aria-label="Projected daily energy in kWh"></canvas>':bars)+'</div>':'<div class="fc-empty">No complete prediction available</div>')+'</section>'+
+      '<section class="fc-panel"><div class="fc-panel-heading"><h3>Daily Cost Breakdown</h3>'+(root.EcoTrackChartHelp?.markup('Daily cost breakdown','Check each day’s planned hours, energy and cost. Hours apply to each AC. Cost = predicted kWh × tariff. A dash means a required input is missing.')||'')+'</div><div class="fc-table-scroll" tabindex="0" role="region" aria-label="Daily future cost breakdown"><table><thead><tr><th>Date</th><th>Planned hours / AC</th><th>Energy</th><th>Cost</th></tr></thead><tbody>'+result.rows.map(row=>'<tr><td>'+row.date+'</td><td>'+number(row.hours)+'</td><td>'+number(row.kwh,3)+' kWh</td><td>'+money(row.cost)+'</td></tr>').join('')+'</tbody><tfoot><tr><th>Total</th><td></td><th>'+number(result.kwh,3)+' kWh</th><th>'+money(result.cost)+'</th></tr></tfoot></table></div></section></div></details>';
+    $('futureResult').querySelector('.fc-daily').open=Boolean(dailyOpen);
+    if(result.available&&typeof root.Chart==='function') {
+      const color=root.document.documentElement.classList.contains('dark')?'#94a3b8':'#64748b';
+      forecastChart=new root.Chart($('futureEnergyChart'),{type:'bar',data:{labels:result.rows.map(row=>row.date),datasets:[{label:'Projected energy (kWh)',data:result.rows.map(row=>row.kwh),backgroundColor:'#10b981',borderRadius:4}]},options:{responsive:true,maintainAspectRatio:false,animation:false,plugins:{legend:{display:false}},scales:{x:{ticks:{color,maxTicksLimit:7,maxRotation:0,minRotation:0,callback:function(value){return String(this.getLabelForValue(value)).slice(5);}},grid:{display:false}},y:{beginAtZero:true,ticks:{color},title:{display:true,text:'kWh',color},grid:{color:'#64748b22'}}}}});
+    }
+    if(result.available&&adapter.source==='controller'&&typeof root.Chart==='function')void compareModels(version,abort.signal,modelsOpen);
     $('futurePdfNote').textContent='Included in PDF and Excel exports · '+(result.available?'Planned-use projection':'Unavailable inputs are identified');
+  }
+  async function compareModels(request,signal,open) {
+    const host=root.document.createElement('details');host.className='fc-panel fc-model-comparison';host.open=Boolean(open);
+    host.innerHTML='<summary>Advanced model comparison</summary><div class="fc-panel-heading"><h3>Forecast by model</h3>'+(root.EcoTrackChartHelp?.markup('Forecast by model','Compare the three models using identical ACs, settings and hours. Each bar shows predicted kWh. A missing bar means that model is unavailable; it does not mean zero.')||'')+'</div><div class="fc-comparison-chart"><canvas id="modelComparisonChart" aria-label="Future energy by prediction model"></canvas></div><p class="fc-help" id="modelComparisonStatus" role="status">Comparing models…</p>';
+    $('futureResult').append(host);
+    const data=context(),plan=copy(draft),models=['extra_trees','random_forest','xgboost'];
+    const values=await Promise.all(models.map(async model=>{try{return await calculate(plan,{...data,modelId:model},{signal});}catch(error){return {available:false,kwh:null,reason:error.message};}}));
+    if(signal.aborted||request!==version||!host.isConnected)return;
+    const color=root.document.documentElement.classList.contains('dark')?'#94a3b8':'#64748b';
+    comparisonChart=new root.Chart($('modelComparisonChart'),{type:'bar',data:{labels:['Extra Trees','Random Forest','XGBoost'],datasets:[{label:'Energy (kWh)',data:values.map(row=>row.available?row.kwh:null),backgroundColor:['#10b981','#38bdf8','#a78bfa'],borderRadius:5,maxBarThickness:90}]},options:{responsive:true,maintainAspectRatio:false,animation:false,plugins:{legend:{display:false}},scales:{x:{ticks:{color},grid:{display:false}},y:{beginAtZero:true,ticks:{color},title:{display:true,text:'kWh',color},grid:{color:'#64748b22'}}}}});
+    $('modelComparisonStatus').textContent=values.every(row=>row.available)?'Same plan · three models':models.filter((_,i)=>!values[i].available).join(', ')+': unavailable';
   }
   async function update() {
     clearTimeout(timer);abort?.abort();abort=new AbortController();const signal=abort.signal,request=++version;
-    if (!dialog?.open) return;
-    draft=readPlan();if(!prepareUpdate())return;
+    if (!mounted()) return;
+    draft=readPlan();const data=context();contextKey=JSON.stringify(data);if(!prepareUpdate())return;
     try {
-      const data=context();contextKey=JSON.stringify(data);
       const result=await calculate(copy(draft),data,{signal});
-      if (request===version && dialog?.open && !signal.aborted) renderResult(result);
-    } catch(error) { if (request===version && dialog?.open && !signal.aborted) resetResult(error.message); }
+      if (request===version && mounted() && !signal.aborted) renderResult(result);
+    } catch(error) { if (request===version && mounted() && !signal.aborted) resetResult(error.message); }
     finally { if (request===version && $('futureResult')) $('futureResult').setAttribute('aria-busy','false'); }
   }
-  function changed() { touched=true;draft=readPlan();last=null;abort?.abort();++version;clearTimeout(timer);if(prepareUpdate())timer=setTimeout(update,350); }
-  function close() { clearTimeout(timer);abort?.abort();++version;dialog?.close();dialog?.remove();dialog=null;returnFocus?.focus(); }
-  function open() {
-    if (!adapter || dialog?.open) return;
-    const data=context();if (!draft) draft={period:'week',...periodRange('week'),device:'',hours:'',days:'everyday',target:'',mode:'',fan:''};
-    returnFocus=root.document.activeElement;dialog=root.document.createElement('dialog');dialog.id='futureCostDialog';dialog.className='fc-dialog';dialog.setAttribute('aria-labelledby','futureCostTitle');
+  function scheduleUpdate() { draft=readPlan();last=null;abort?.abort();++version;clearTimeout(timer);if(prepareUpdate())timer=setTimeout(update,350); }
+  function changed() { touched=true;scheduleUpdate(); }
+  function suspend() { clearTimeout(timer);abort?.abort();++version;contextKey=null;destroyChart(); }
+  function reset() { suspend();draft=newPlan();touched=false;last=null;mount();$('futureHours')?.focus({preventScroll:true}); }
+  function deviceOptions(data) {
+    return '<option value="">All selected AC units</option>'+data.devices.map(device=>'<option value="'+esc(device.id)+'" '+(device.id===draft.device?'selected':'')+'>'+esc(device.name)+'</option>').join('')+(draft.device && !data.devices.some(device=>device.id===draft.device)?'<option value="'+esc(draft.device)+'" selected>Selected AC unit unavailable</option>':'');
+  }
+  function mount() {
+    if (!adapter || !$('futureCostPanel')) return;
+    const data=context();if (!draft) draft=newPlan();
+    panel=$('futureCostPanel');
     const control=adapter.source==='controller';
-    dialog.innerHTML='<div class="fc-heading"><div class="fc-title-group"><span class="fc-heading-icon" aria-hidden="true">'+energyIcon+'</span><div><h2 id="futureCostTitle">Future Cost Estimate</h2><p>'+(control?'Controller model · Planned AC operation':'Recorded AC settings · Planned-use projection')+'</p></div></div><button type="button" class="fc-close" aria-label="Close Future Cost">×</button></div>'+
-      '<div class="fc-body"><div class="fc-periods" role="group" aria-label="Future period">'+[['tomorrow','Tomorrow'],['week','Next 7 Days'],['month','Next Month'],['custom','Custom']].map(([value,label])=>'<button type="button" data-fc-period="'+value+'" aria-pressed="'+(draft.period===value)+'">'+label+'</button>').join('')+'</div>'+
+    panel.innerHTML='<div class="fc-heading"><div class="fc-title-group"><span class="fc-heading-icon" aria-hidden="true">'+energyIcon+'</span><div><span class="fc-eyebrow">LOOK AHEAD</span><h2 id="futureCostTitle">Plan future use</h2><p>Choose hours and AC settings.</p></div></div>'+
+      '<div class="fc-periods" role="group" aria-label="Future period">'+[['tomorrow','Tomorrow'],['week','Next 7 days'],['month','Next month'],['custom','Custom']].map(([value,label])=>'<button type="button" data-fc-period="'+value+'" aria-pressed="'+(draft.period===value)+'">'+label+'</button>').join('')+'</div></div>'+
+      '<div class="fc-workspace"><div class="fc-input-area"><div class="fc-form-heading"><h3>Plan assumptions</h3><button type="button" id="futureReset">Reset plan</button></div>'+
       '<form id="futureCostForm" class="fc-form"><label>From<input type="date" id="futureFrom" value="'+esc(draft.from)+'" min="'+addDays(today(),1)+'" required></label><label>Through<input type="date" id="futureTo" value="'+esc(draft.to)+'" min="'+addDays(today(),1)+'" required></label>'+
-      '<label>AC unit<select id="futureDevice"><option value="">All selected AC units</option>'+data.devices.map(device=>'<option value="'+esc(device.id)+'" '+(device.id===draft.device?'selected':'')+'>'+esc(device.name)+'</option>').join('')+(draft.device && !data.devices.some(device=>device.id===draft.device)?'<option value="'+esc(draft.device)+'" selected>Selected AC unit unavailable</option>':'')+'</select></label>'+
+      '<label class="fc-field-wide">AC unit<select id="futureDevice">'+deviceOptions(data)+'</select></label>'+
       '<label>Planned AC hours / day<input id="futureHours" type="number" min="0" max="24" step="0.25" placeholder="Enter hours" value="'+esc(draft.hours)+'" required></label>'+
       '<label>Operating days<select id="futureDays">'+[['everyday','Every day'],['weekdays','Weekdays'],['weekends','Weekends']].map(([value,label])=>'<option value="'+value+'" '+(draft.days===value?'selected':'')+'>'+label+'</option>').join('')+'</select></label>'+
-      (control?'<label>Target (°C)<input id="futureTarget" type="number" min="16" max="30" step="1" placeholder="Use saved" value="'+esc(draft.target)+'"></label><label>Mode<select id="futureMode">'+[['','Use saved'],['cool','Cool'],['auto','Auto'],['heat','Heat'],['dry','Dry'],['fan','Fan']].map(([value,label])=>'<option value="'+value+'" '+(draft.mode===value?'selected':'')+'>'+label+'</option>').join('')+'</select></label><label>Fan<select id="futureFan">'+[['','Use saved'],['auto','Auto'],['low','Low'],['medium','Medium'],['high','High'],['quiet','Quiet']].map(([value,label])=>'<option value="'+value+'" '+(draft.fan===value?'selected':'')+'>'+label+'</option>').join('')+'</select></label>':'')+
-      '<label>Electricity rate<output id="futureTariff">'+(finite(data.tariff)?money(data.tariff)+' / kWh':'Set tariff on the page')+'</output></label></form>'+
-      '<p class="fc-help">Planned AC hours are separate from device wake/sleep times. Results update automatically.</p><div id="futureResult" aria-live="polite"></div></div>'+
-      '<footer><span id="futurePdfNote" role="status"></span><button type="button" id="futureDone">Close</button></footer>';
-    root.document.body.appendChild(dialog);dialog.querySelector('.fc-close').addEventListener('click',close);$('futureDone').addEventListener('click',close);
-    dialog.addEventListener('cancel',event=>{event.preventDefault();close();});dialog.addEventListener('click',event=>{if(event.target===dialog){const box=dialog.getBoundingClientRect();if(event.clientX<box.left || event.clientX>box.right || event.clientY<box.top || event.clientY>box.bottom)close();}});
+      (control?'<fieldset class="fc-control-settings"><legend>Planned AC settings</legend><label>Target (°C)<input id="futureTarget" type="number" min="16" max="30" step="1" placeholder="Use saved" value="'+esc(draft.target)+'"></label><label>Mode<select id="futureMode">'+[['','Use saved'],['cool','Cool'],['auto','Auto'],['heat','Heat'],['dry','Dry'],['fan','Fan']].map(([value,label])=>'<option value="'+value+'" '+(draft.mode===value?'selected':'')+'>'+label+'</option>').join('')+'</select></label><label>Fan<select id="futureFan">'+[['','Use saved'],['auto','Auto'],['low','Low'],['medium','Medium'],['high','High'],['quiet','Quiet']].map(([value,label])=>'<option value="'+value+'" '+(draft.fan===value?'selected':'')+'>'+label+'</option>').join('')+'</select></label></fieldset>':'')+
+      '<label class="fc-field-wide">Electricity rate<output id="futureTariff">'+(finite(data.tariff)?money(data.tariff)+' / kWh':'Set tariff above for cost')+'</output></label></form>'+
+      '<p class="fc-help">'+(control?'Uses saved settings unless changed. ':'')+'Updates automatically.</p></div>'+
+      '<section class="fc-result-area" aria-labelledby="futureResultTitle"><div class="fc-result-heading"><h3 id="futureResultTitle">Your cost forecast</h3><span id="futureResultStatus" role="status">Enter planned hours</span></div><div id="futureResult" aria-live="polite"></div></section></div>'+
+      '<footer><span id="futurePdfNote" role="status"></span><span>Conditional projection · future AC operation is not confirmed.</span></footer>';
+    $('futureReset').addEventListener('click',reset);
     $('futureCostForm').addEventListener('submit',event=>event.preventDefault());$('futureCostForm').addEventListener('input',changed);
-    dialog.querySelectorAll('[data-fc-period]').forEach(button=>button.addEventListener('click',()=>{
+    panel.querySelectorAll('[data-fc-period]').forEach(button=>button.addEventListener('click',()=>{
       draft.period=button.dataset.fcPeriod;if(draft.period!=='custom'){const range=periodRange(draft.period);$('futureFrom').value=range.from;$('futureTo').value=range.to;}
-      dialog.querySelectorAll('[data-fc-period]').forEach(item=>item.setAttribute('aria-pressed',String(item===button)));changed();
+      panel.querySelectorAll('[data-fc-period]').forEach(item=>item.setAttribute('aria-pressed',String(item===button)));changed();
     }));
-    for(const id of ['futureFrom','futureTo']) $(id).addEventListener('input',()=>{draft.period='custom';dialog.querySelectorAll('[data-fc-period]').forEach(item=>item.setAttribute('aria-pressed',String(item.dataset.fcPeriod==='custom')));});
-    dialog.showModal();void update();
+    for(const id of ['futureFrom','futureTo']) $(id).addEventListener('input',()=>{draft.period='custom';panel.querySelectorAll('[data-fc-period]').forEach(item=>item.setAttribute('aria-pressed',String(item.dataset.fcPeriod==='custom')));});
+    void update();
   }
-  function configure(value) { adapter=value;root.document?.getElementById('openFutureCostBtn')?.addEventListener('click',open); }
+  function open() { if(!mounted())mount();panel?.scrollIntoView({block:'start'}); }
+  function configure(value) { suspend();adapter=value;mount(); }
   function notify() {
-    last=null;
-    if(dialog?.open){
+    if(mounted()){
       const value=context();if(JSON.stringify(value)===contextKey)return;
-      $('futureTariff').textContent=finite(value.tariff)?money(value.tariff)+' / kWh':'Set tariff on the page';
+      contextKey=JSON.stringify(value);
+      $('futureTariff').textContent=finite(value.tariff)?money(value.tariff)+' / kWh':'Set tariff above for cost';
       const chosen=draft.device;
-      $('futureDevice').innerHTML='<option value="">All selected AC units</option>'+value.devices.map(device=>'<option value="'+esc(device.id)+'">'+esc(device.name)+'</option>').join('');
-      if(chosen && !value.devices.some(device=>device.id===chosen))$('futureDevice').insertAdjacentHTML('beforeend','<option value="'+esc(chosen)+'">Selected AC unit unavailable</option>');
-      $('futureDevice').value=chosen;changed();
+      $('futureDevice').innerHTML=deviceOptions(value);
+      $('futureDevice').value=chosen;scheduleUpdate();
     }
   }
   function hasPlan() { return !!(adapter && draft && touched); }
   async function capture(options = {}) {
     if (!adapter || !draft || !touched) return null;
-    const plan=copy(draft),data=options.context?{...options.context,source:adapter.source}:context(),key=JSON.stringify([plan,data.source,data.devices,data.tariff,data.reference]);
+    const plan=copy(draft),data=options.context?{...options.context,source:adapter.source}:context(),key=JSON.stringify([plan,data.source,data.devices,data.tariff,data.reference,data.modelId]);
     try {
       const result=await calculate(plan,data,{signal:options.signal});
-      if (options.context ? JSON.stringify(plan)!==JSON.stringify(draft) : key!==JSON.stringify([draft,...((value)=>[value.source,value.devices,value.tariff,value.reference])(context())])) throw Error('The future plan changed during export. Retry the export.');
+      if (options.context ? JSON.stringify(plan)!==JSON.stringify(draft) : key!==JSON.stringify([draft,...((value)=>[value.source,value.devices,value.tariff,value.reference,value.modelId])(context())])) throw Error('The future plan changed during export. Retry the export.');
       return copy(result);
     } catch(error) {
       if (options.signal?.aborted || /changed during export/.test(error.message)) throw error;
@@ -195,15 +231,21 @@
     if (!result) return;
     const width=doc.internal.pageSize.getWidth(),height=doc.internal.pageSize.getHeight(),margin=14;
     const safe=value=>String(value ?? '—').replace(/₱/g,'PHP ').replace(/°/g,' deg ').replace(/[·•–—]/g,'-');
-    const table=(head,body,startY,columnStyles={})=>doc.autoTable({head:[head.map(safe)],body:body.map(row=>row.map(safe)),startY,margin:{left:margin,right:margin,top:28,bottom:18},theme:'striped',styles:{font:'helvetica',fontSize:8.5,cellPadding:3,overflow:'linebreak'},columnStyles,headStyles:{fillColor:[23,56,47],textColor:255},alternateRowStyles:{fillColor:[245,248,247]}});
+    const filled=value=>value!=null&&!['','—','Unavailable'].includes(value);
+    const table=(head,body,startY,columnStyles={})=>{
+      const records=body.filter(row=>head.length===2?filled(row[1]):row.some(filled));
+      const columns=head.map((_,index)=>index).filter(index=>records.some(row=>filled(row[index])));
+      if(!columns.length)return;
+      doc.autoTable({head:[columns.map(index=>safe(head[index]))],body:records.map(row=>columns.map(index=>filled(row[index])?safe(row[index]):'')),startY,margin:{left:margin,right:margin,top:28,bottom:18},theme:'striped',styles:{font:'helvetica',fontSize:8.5,cellPadding:3,overflow:'linebreak'},columnStyles:columns.length===head.length?columnStyles:{},headStyles:{fillColor:[23,56,47],textColor:255},alternateRowStyles:{fillColor:[245,248,247]}});
+    };
     const page=title=>{doc.addPage();doc.setFont('helvetica','bold');doc.setFontSize(17);doc.setTextColor(23,56,47);doc.text(title,margin,23);};
     const models = [...new Set((result.devices || []).map(device => device.model).filter(model => typeof model === 'string' && model.trim()).map(model => model.trim()))];
     const sourceLabel = models.length ? models.join(' / ') : 'AC energy estimate';
     page('Future Cost Projection - '+(result.source==='sensor'?'Recorded history':'Controller'));
     table(['Plan / basis','Selected value'],[['Future period',result.from+' to '+result.to],['Source',sourceLabel],['Method',result.basis || '—'],['Reference history',result.reference || 'Not applicable'],['AC scope',result.scope || '—'],['Planned hours / day',number(result.hoursPerDay)],['Operating days',result.operatingDays || '—'],['Tariff (PHP / kWh)',number(result.tariff)],['Predicted energy (kWh)',number(result.kwh,4)],['Estimated cost (PHP)',number(result.cost)],['Planned AC unit-hours',number(result.plannedUnitHours)],['AC units included',result.deviceCount ?? '—']],32);
-    let y=doc.lastAutoTable.finalY+9;
+    let y=(doc.lastAutoTable?.finalY||32)+9;
     doc.setFont('helvetica','normal');doc.setFontSize(9);doc.setTextColor(100,116,139);
-    const notes=doc.splitTextToSize(safe(result.limitation+(result.reason?' '+result.reason:'')),width-margin*2);
+    const notes=doc.splitTextToSize(safe(result.limitation||''),width-margin*2);
     if(y+notes.length*5>height-18){page('Future Cost Projection - Basis');y=34;}doc.text(notes,margin,y);
     if(result.devices?.length){
       page('Future Cost - AC Inputs and Coverage');
@@ -212,10 +254,10 @@
         const flags=[['eco','Eco'],['turbo','Turbo'],['swing','Vertical swing'],['quiet','Quiet'],['horizontal_swing','Horizontal swing'],['display','Display']];
         return ['Target: '+(settings.setpoint_c??settings.temp??settings.temperature??'Not recorded')+' C','Mode: '+(settings.operating_mode??settings.mode??'Not recorded'),'Fan: '+(settings.fan_command??settings.fan??'Not recorded'),...flags.map(([key,label])=>label+': '+(settings[key]===true?'On':settings[key]===false?'Off':'Not recorded'))].join('\n');
       };
-      const columns=Object.fromEntries([.16,.18,.15,.14,.24,.13].map((ratio,index)=>[index,{cellWidth:(width-margin*2)*ratio}]));
-      table(['AC unit','Model / reference','Energy per planned hour (kWh)','Covered history (hours)','Control inputs','Availability'],result.devices.map(device=>[device.name,device.model,number(device.rate,4),result.source==='controller'?'Not applicable':number(device.coverage,3),controls(device.settings),device.reason || 'Available']),33,columns);
+      const columns=Object.fromEntries([.21,.18,.17,.17,.27].map((ratio,index)=>[index,{cellWidth:(width-margin*2)*ratio}]));
+      table(['AC unit','Model / reference','Energy per planned hour (kWh)','Covered history (hours)','Control inputs'],result.devices.map(device=>[device.name,device.model,number(device.rate,4),result.source==='controller'?'Not applicable':number(device.coverage,3),controls(device.settings)]),33,columns);
     }
     if(result.rows?.length){page('Future Cost - Daily Breakdown');table(['Date','Planned hours / AC','Predicted energy (kWh)','Estimated cost (PHP)'],[...result.rows.map(row=>[row.date,number(row.hours),number(row.kwh,4),number(row.cost)]),['TOTAL','',number(result.kwh,4),number(result.cost)]],33);}
   }
-  root.EcoTrackFutureCost=Object.freeze({configure,open,notify,capture,hasPlan,appendPdf,calculate,periodRange,planDays,sensorDevices});
+  root.EcoTrackFutureCost=Object.freeze({configure,open,notify,suspend,capture,hasPlan,appendPdf,calculate,periodRange,planDays,sensorDevices});
 })(typeof window==='undefined'?globalThis:window);

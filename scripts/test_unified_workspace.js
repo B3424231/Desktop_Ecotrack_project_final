@@ -25,7 +25,7 @@ function workspace(saved, filename = 'control.html') {
 
 test('saved workspace choices cannot hide monitoring or control pages', () => {
   for (const saved of [null, 'monitoring', 'controller', 'both']) {
-    for (const page of ['control.html', 'analytics.html', 'telemetry.html', 'nodes.html', 'sensor-logs.html']) {
+    for (const page of ['control.html', 'telemetry.html', 'nodes.html', 'sensor-logs.html']) {
       const state = workspace(saved, page);
       assert.equal(state.api.mode, 'both');
       assert.equal(state.api.home(), 'dashboard.html');
@@ -38,60 +38,70 @@ test('saved workspace choices cannot hide monitoring or control pages', () => {
   }
 });
 
-test('sidebar groups Analytics under Control Center and omits the Telemetry link', () => {
+test('sidebar keeps Control Dashboard and Aircon Control and omits retired links', () => {
   const sidebar = read('public/sidebar-template.html');
   assert.doesNotMatch(sidebar, /sidebarModeSwitch|data-workspace-toggle|Monitoring and Controlling Mode/);
   const start = sidebar.indexOf('>Control Center</div>');
   const end = sidebar.indexOf('class="sidebar-section-header"', start);
   assert.ok(start >= 0 && end > start);
   const control = sidebar.slice(start, end);
-  for (const page of ['dashboard.html', 'control.html', 'analytics.html']) assert.ok(control.includes('href="' + page + '"'));
+  for (const page of ['dashboard.html', 'control.html']) assert.ok(control.includes('href="' + page + '"'));
   assert.ok(sidebar.includes('href="sensor-logs.html"'));
-  assert.doesNotMatch(sidebar, /href="telemetry\.html"|>AC Monitoring<\/div>/);
+  assert.doesNotMatch(sidebar, /href="(?:analytics|telemetry)\.html"|>AC Monitoring<\/div>/);
   assert.doesNotMatch(read('public/js/sidebar-loader.js'), /v25-sidebar-mode-switch/);
 });
 
-test('registration defaults to combined capabilities without a visible mode selector', () => {
-  const html = read('public/nodes.html');
-  assert.doesNotMatch(html, /<select[^>]*id="nodeFormDeviceMode"/);
-  assert.match(html, /<input[^>]*type="hidden"[^>]*id="nodeFormDeviceMode"[^>]*value="both"/);
-  const elements = new Map();
-  const element = id => { if (!elements.has(id)) elements.set(id, { value: '', hidden: true, setAttribute() {}, focus() {}, classList: { remove() {} } }); return elements.get(id); };
-  element('nodeFormDeviceMode').value = 'both';
-  const context = { window: {}, document: { getElementById: element, querySelector: () => null, querySelectorAll: () => [] } };
-  vm.runInNewContext(read('public/js/controller-registration.js'), context);
-  context.window.EcoTrackControllerRegistration.setDeviceMode('monitoring');
-  assert.equal(context.window.EcoTrackControllerRegistration.fields().device_mode, 'monitoring');
-  assert.equal(element('registrationIrConfig').hidden, true);
-  context.window.EcoTrackControllerRegistration.reset();
-  assert.equal(context.window.EcoTrackControllerRegistration.fields().device_mode, 'both');
-  assert.equal(element('registrationIrConfig').hidden, false);
-  assert.doesNotMatch(html, /nodeFormDeviceMode'\)\.addEventListener\('change'/);
+test('the retired Analytics document redirects old URLs to Forecast', () => {
+  const html = read('public/analytics.html');
+  const location = { href: 'file:///app/public/analytics.html?date=2026-11-11', search: '?date=2026-11-11' };
+  let destination;
+  location.replace = href => { destination = href; };
+  vm.runInNewContext(html.match(/<script>([\s\S]+?)<\/script>/)[1], {location, URL});
+  assert.equal(destination, 'file:///app/public/sensor-logs.html?date=2026-11-11');
+  assert.match(html, /href="sensor-logs\.html"/);
+  assert.doesNotMatch(html, /sensor-workspace|<h1>Analytics<\/h1>/);
 });
 
-test('reconnecting sensors restore their capability before AC choices, even with edited drafts', async () => {
+test('registration has no device role field and always submits controller capabilities', () => {
   const html = read('public/nodes.html');
-  const start = html.indexOf('async function refreshRegistrationStatus(info, restore = false)');
+  assert.doesNotMatch(html, /nodeFormDeviceMode/);
+  const elements = new Map();
+  const element = id => { if (!elements.has(id)) elements.set(id, { value: '', hidden: true, setAttribute() {}, focus() {}, classList: { remove() {} } }); return elements.get(id); };
+  const context = { window: {}, document: { getElementById: element, querySelector: () => null, querySelectorAll: () => [] } };
+  vm.runInNewContext(read('public/js/controller-registration.js'), context);
+  const registration = context.window.EcoTrackControllerRegistration;
+  element('nodeFormDeviceMode').value = 'monitoring';
+  assert.equal(registration.fields().device_mode, 'controller');
+  assert.equal(registration.fields().sensor_config, null);
+  registration.reset();
+  assert.equal(registration.fields().device_mode, 'controller');
+  assert.equal(registration.setDeviceMode, undefined);
+});
+
+test('reconnecting legacy devices loads controller assignments and preserves edited drafts', async () => {
+  const html = read('public/nodes.html');
+  const start = html.indexOf('async function refreshRegistrationStatus(');
   const end = html.indexOf('function updateRegistrationRecoveryAction()', start);
   assert.ok(start > 0 && end > start);
   for (const touched of [false, true]) {
-    let role = 'both', roleWhenChoicesLoaded;
+    let choicesLoaded = false;
     const elements = new Map();
     const element = id => { if (!elements.has(id)) elements.set(id, { value: id === 'nodeFormName' ? 'Edited name' : '' }); return elements.get(id); };
     const context = {
       registrationSessionVersion: 1, registrationCheckRevision: 0, selectedBleDevice: { nodeId: 'fixture-device' },
       modal: { classList: { contains: () => false } }, registrationCheck: null, registrationDraftTouched: touched,
       document: { getElementById: element }, _cachedRooms: [], _cachedFloors: [], _cachedBuildings: [],
-      registrationUi: { setDeviceMode: value => { role = value; }, setType() {}, chooseMode() {} },
-      loadRegistrationAirconChoices: async () => { roleWhenChoicesLoaded = role; },
-      updateRegistrationSave() {}, updateConfigSummary() {}, setRegistrationCloudStatus() {}, refreshExistingWifiPanel() {},
+      registrationUi: { setType() {}, chooseMode() {} },
+      registrationAircons: [{ id: 'occupied-ac' }],
+      loadRegistrationAirconChoices: async () => { choicesLoaded = true; },
+      stopRegistrationStatusCheck() {}, scheduleRegistrationStatusCheck() {}, updateRegistrationSave() {}, updateConfigSummary() {}, setRegistrationCloudStatus() {}, refreshExistingWifiPanel() {},
       reportRegistrationFailure: error => { throw error; },
       window: { EcoTrackHardwareCloud: { registrationStatus: async () => ({ state: 'reuse', node: { name: 'Saved sensor', device_mode: 'monitoring' }, aircon: { id: 'occupied-ac' } }) }, EcoTrackControllerLocations: { bind() {} } },
     };
     vm.runInNewContext(html.slice(start, end) + ';this.refresh = refreshRegistrationStatus;', context);
     await context.refresh({ device_id: 'fixture-device' }, true);
-    assert.equal(roleWhenChoicesLoaded, 'monitoring', 'sensor AC choices must be loaded under its saved capability');
-    assert.equal(role, 'monitoring');
+    assert.equal(choicesLoaded, true);
+    if (!touched) assert.equal(element('nodeFormAircon').value, 'occupied-ac');
     assert.equal(element('nodeFormName').value, touched ? 'Edited name' : 'Saved sensor');
   }
 });

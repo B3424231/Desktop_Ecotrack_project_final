@@ -1,4 +1,12 @@
 /* Keep Rules Management controls independent of legacy modal utility overrides. */
+.history-trend { margin: 0 0 1.25rem; padding: 1rem; background: var(--eco-canvas); border: 1px solid var(--eco-border); border-radius: 1rem; }
+.history-trend figcaption { color: var(--eco-text); font-size: 1rem; font-weight: 700; }
+.history-location-filters { display:flex; flex-wrap:wrap; gap:.75rem; margin-top:.75rem; }
+.history-location-filters label { display:grid; gap:.25rem; min-width:0; flex:0 1 12rem; color:var(--eco-secondary); font-size:.8rem; font-weight:600; }
+.history-location-filters select { width:100%; min-height:2.5rem; padding:.4rem .65rem; color:var(--eco-text); background:var(--eco-surface); border:1px solid var(--eco-input-border); border-radius:.5rem; }
+.history-trend-plot { position: relative; height: clamp(10rem, 22vh, 16rem); margin-top: .75rem; }
+.history-trend p { margin-top: .5rem; color: var(--eco-secondary); font-size: .875rem; }
+.history-trend p:empty { display: none; }
 #activeRulesModal .rule-bulk-action--warning { --rule-action-color: var(--eco-warning); --rule-action-bg: var(--eco-warning-bg); }
 #activeRulesModal .rule-bulk-action--danger { --rule-action-color: var(--eco-danger); --rule-action-bg: var(--eco-danger-bg); }
 html body.app-shell #activeRulesModal :is(#deactivateAllRulesBtn, #clearRulesBtn) {

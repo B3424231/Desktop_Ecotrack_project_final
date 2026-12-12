@@ -8,15 +8,13 @@
   function mode() { return document.querySelector('input[name="registrationAssignment"]:checked')?.value || ''; }
   function type() { return text('nodeFormAirconType') === '__custom__' ? text('registrationCustomType') : text('nodeFormAirconType'); }
   function fields() {
-    const deviceMode = text('nodeFormDeviceMode');
-    return {device_mode:deviceMode,sensor_config:['monitoring','both'].includes(deviceMode) ? {temperature:true,rotation_rpm:true} : null,
+    return {device_mode:'controller',sensor_config:null,
       controller_name:text('nodeFormName'),assignment_mode:mode(),aircon_id:text('nodeFormAircon') || null,
       asset_tag:text('registrationAcName'),aircon_name:mode()==='new'?text('registrationAcName'):$('registrationCustomNameWrap')?.hidden===false?text('registrationCustomName'):null,brand:text('nodeFormBrand'),aircon_type:type()};
   }
   function validate(needsPassword = false) {
     const data = fields(), errors = {};
-    if (!['monitoring','controller','both'].includes(data.device_mode)) errors.nodeFormDeviceMode='Choose an AC device type.';
-    if (!safeText(data.controller_name)) errors.nodeFormName = 'Enter an AC device name (1–100 characters).';
+    if (!safeText(data.controller_name)) errors.nodeFormName = 'Enter an AC controller name (1–100 characters).';
     if (!['existing','new'].includes(data.assignment_mode)) errors.registrationAssignment = 'Choose an existing AC or create a new one.';
     else if (data.assignment_mode === 'existing' && (!data.aircon_id || !Array.from($('nodeFormAircon').options).some(o => o.value === data.aircon_id)))
       errors.nodeFormAircon = 'Select an available air conditioner.';
@@ -32,7 +30,7 @@
     return {data,errors,valid:Object.keys(errors).length === 0};
   }
   function showErrors(errors = {}) {
-    ['nodeFormDeviceMode','registrationSensorConfig','nodeFormName','registrationAssignment','nodeFormAircon','registrationAcName','registrationCustomName','nodeFormAirconType','registrationCustomType','nodeFormBrand','registrationWifiPassword'].forEach(id => {
+    ['nodeFormName','registrationAssignment','nodeFormAircon','registrationAcName','registrationCustomName','nodeFormAirconType','registrationCustomType','nodeFormBrand','registrationWifiPassword'].forEach(id => {
       const field = $(id), output = $(id + 'Error');
       field?.setAttribute('aria-invalid', String(!!errors[id]));
       if (output) { output.textContent = errors[id] || ''; output.hidden = !errors[id]; }
@@ -115,15 +113,10 @@
     });
   }
   function reset() {
-    setDeviceMode('both');
     chooseMode('');showErrors();hideBrands();$('registrationCustomNameWrap').hidden=true;$('registrationCustomName').value='';$('registrationCustomTypeWrap').hidden=true;
     $('registrationWifiPassword').type='password';
     $('registrationPasswordToggle').setAttribute('aria-label','Show password');
     $('registrationPasswordToggle').setAttribute('aria-pressed','false');$('registrationPasswordToggle').classList.remove('password-visible');
   }
-  function setDeviceMode(value, config={}) {
-    $('nodeFormDeviceMode').value=value;
-    $('registrationIrConfig').hidden=value==='monitoring';
-  }
-  root.EcoTrackControllerRegistration = {mount,reset,fields,validate,showErrors,chooseMode,setType,addBrands,type,setDeviceMode,mountBrandPicker,hideBrandPicker};
+  root.EcoTrackControllerRegistration = {mount,reset,fields,validate,showErrors,chooseMode,setType,addBrands,type,mountBrandPicker,hideBrandPicker};
 })(window);

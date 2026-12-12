@@ -33,11 +33,11 @@ function fixture(extra={}) {
   }};
   return {client,options,control,requests,writes,tables};
 }
-test('registry reads only required columns, monitored roles and linked assets before reconciling',async()=>{
+test('registry reads registered devices and attachment metadata before reconciling',async()=>{
   const f=fixture();await syncRegisteredMonitors(f.client,f.options);
   assert(f.requests.every(request=>request.columns&&!request.columns.includes('*')));
-  assert.equal(f.requests[0].roles,'in.(monitoring,both)');
-  assert.equal(f.requests.find(request=>request.table==='aircons').filter,'in.(fixture-ac)');
+  assert.equal(f.requests[0].roles,null);
+  assert.equal(f.requests.find(request=>request.table==='aircons').filter,null);
   assert.equal(f.requests.find(request=>request.table==='rooms').filter,'in.(fixture-room)');
   assert.deepEqual(f.writes,[{devices:[{id:node.monitoring_id,registry_node_id:node.id,device:{name:'Fixture device',aircon_id:'fixture-ac',aircon_name:'Fixture AC',aircon_type:'Split',location:'Building · Floor · Room',expected_interval_seconds:60}}]}]);
 });
@@ -46,9 +46,32 @@ test('an unavailable client fails explicitly before creating snapshot work or we
     await assert.rejects(syncRegisteredMonitors(client,{}),error=>error.code==='REGISTRY_METADATA_UNAVAILABLE');
   await pause(0); // Node's test runner also rejects any orphaned/unhandled task rejection.
 });
-test('controller-only registries do not wait for unrelated metadata tables',async()=>{
-  const f=fixture({nodes:[{id:'controller',device_mode:'controller'}]});f.control.stall='aircons';
-  await syncRegisteredMonitors(f.client,f.options);assert.equal(f.requests.length,1);assert.deepEqual(f.writes,[{devices:[]}]);
+test('an empty registered fleet reconciles without unrelated metadata queries',async()=>{
+  const f=fixture({nodes:[]});f.control.stall='aircons';
+  await syncRegisteredMonitors(f.client,f.options);
+  assert.equal(f.requests.length,1);
+  assert.deepEqual(f.writes,[{devices:[]}]);
+});
+
+test('controller registrations import assigned ACs with stable local identities and five-second intervals',async()=>{
+  const controller={id:'controller-node',name:'AC DEVICE 1',device_mode:'controller',monitoring_id:null,
+    monitor_aircon_id:null,room_id:'fixture-room',interval_val:5,interval_unit:'Seconds'};
+  const f=fixture({nodes:[controller],aircons:[{id:'controller-ac',name:'Matrix',aircon_type:'Split Inverter',
+    controller_node_id:controller.id,node_id:controller.id}]});
+  await syncRegisteredMonitors(f.client,f.options);
+  assert.equal(f.writes[0].devices.length,1);
+  const entry=f.writes[0].devices[0];
+  assert.match(entry.id,/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+  assert.equal(entry.registry_node_id,controller.id);
+  assert.equal(entry.device.name,'AC DEVICE 1');
+  assert.equal(entry.device.aircon_id,'controller-ac');
+  assert.equal(entry.device.expected_interval_seconds,5);
+  assert.equal(entry.device.location,'Building · Floor · Room');
+  await syncRegisteredMonitors(f.client,f.options);
+  assert.equal(f.writes[1].devices[0].id,entry.id);
+  f.tables.aircons=[{...f.tables.aircons[0],id:'new-ac'}];
+  await syncRegisteredMonitors(f.client,f.options);
+  assert.notEqual(f.writes[2].devices[0].id,entry.id);
 });
 test('slow successful metadata stays in flight once and completes without a duplicate reconcile',async()=>{
   const f=fixture();f.control.delay=20;
@@ -77,7 +100,9 @@ test('transient cloud failure returns once without SDK backoff before the dashbo
 test('large linked metadata lists are bounded per URL and still reconcile every device',async()=>{
   const f=fixture({nodes:Array.from({length:201},(_,i)=>({...node,id:'cloud-'+i,monitoring_id:i+'-fixture',monitor_aircon_id:'ac-'+i,room_id:null})),aircons:Array.from({length:201},(_,i)=>({id:'ac-'+i,name:'AC '+i}))});
   await syncRegisteredMonitors(f.client,f.options);
-  const assets=f.requests.filter(request=>request.table==='aircons');assert.equal(assets.length,3);assert(assets.every(request=>request.filter.length<2000));assert.equal(f.writes[0].devices.length,201);
+  const assets=f.requests.filter(request=>request.table==='aircons');
+  assert.equal(assets.length,1);
+  assert.equal(f.writes[0].devices.length,201);
 });
 test('an incomplete counted node snapshot is rejected before reading any linked metadata',async()=>{
   let writes=0;const client={from:()=>({select(){return {order(){return this;},range(){return this;},abortSignal(){return this;},then(resolve){resolve({data:[],count:2});}};}})};

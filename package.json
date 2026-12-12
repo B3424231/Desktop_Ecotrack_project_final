@@ -1,6 +1,6 @@
 {
   "name": "ecotrack",
-  "version": "1.0.0",
+  "version": "1.0.2",
   "description": "EcoTrack - For Aircon Monitoring and Analysis",
   "main": "src/main.js",
   "homepage": "",
@@ -12,7 +12,9 @@
     "test": "node scripts/verify_no_mock_data.js",
     "transfer:sqlite": "node scripts/transfer_supabase_to_sqlite.js",
     "test:all": "concurrently \"npm run dev\" \"npm run test\"",
-    "build": "electron-builder",
+    "build": "npm run package:prepare && electron-builder",
+    "backend:build": "venv\\Scripts\\python.exe scripts/build_backend.py",
+    "backend:verify": "venv\\Scripts\\python.exe scripts/verify_backend_artifact.py --smoke",
     "pack": "npm run package:prepare && electron-builder --win --x64 --dir",
     "dist": "npm run package:prepare && electron-builder --win --x64",
     "test:database": "node scripts/test_database_cleanup.js && venv\\Scripts\\python.exe scripts/test_database_cleanup.py",
@@ -41,11 +43,12 @@
     "ws": "^8.22.0"
   },
   "build": {
+    "beforePack": "./scripts/prepare-package.cjs",
     "appId": "com.ecotrack.app",
     "productName": "EcoTrack",
     "directories": {
       "buildResources": "assets",
-      "output": "dist/ecotrack-20261107-setpoint"
+      "output": "dist/ecotrack-20261122"
     },
     "files": [
       "src/**/*",
@@ -70,7 +73,7 @@
           ]
         }
       ],
-      "artifactName": "EcoTrack-Setup-${version}-2026-11-07-setpoint.${ext}"
+      "artifactName": "EcoTrack-Setup-${version}-2026-11-22.${ext}"
     },
     "nsis": {
       "oneClick": false,

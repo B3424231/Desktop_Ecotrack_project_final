@@ -24,7 +24,7 @@ const root=path.resolve(__dirname,'..'),out=process.env.ECOTRACK_AUDIT_ARTIFACTS
    assert.equal(await page.getByRole('button',{name:'All locations',exact:true}).count(),0);
    if(file!=='telemetry.html'){const selected=page.locator('.eco-location-room[aria-selected="true"],.eco-location-room[aria-pressed="true"]');await selected.first().waitFor();}
    style.push(await page.locator('.eco-location-panel').evaluate(element=>{const s=getComputedStyle(element);return {padding:s.padding,border:s.borderWidth,radius:s.borderRadius,width:element.getBoundingClientRect().width};}));
-   if(file==='telemetry.html'){pendingApi=true;await page.locator('#sensorRefresh').click();assert(await page.locator('#sensorFleet').isVisible());assert.equal(await page.locator('#sensorLoading').count(),0);await page.waitForFunction(()=>!document.getElementById('sensorRefresh').disabled);assert.equal(await page.locator('#sensorLoading').count(),0);pendingApi=false;const floor=page.locator('.eco-location-floor');await floor.locator('summary').click();assert.equal(await floor.locator('.eco-location-room').isVisible(),false);await floor.locator('summary').click();assert(await floor.locator('.eco-location-room').isVisible());}
+   if(file==='telemetry.html'){pendingApi=true;await page.locator('#sensorRefresh').click();assert(await page.locator('#sensorFleet').isVisible());assert.equal(await page.locator('#sensorLoading').count(),0);await page.waitForFunction(()=>!document.getElementById('sensorRefresh').disabled);assert.equal(await page.locator('#sensorLoading').count(),0);pendingApi=false;const floor=page.locator('.eco-location-floor');await floor.locator('summary').click();await floor.locator('.eco-location-room').waitFor({state:'hidden'});await floor.locator('summary').click();await floor.locator('.eco-location-room').waitFor({state:'visible'});}
    if(file==='telemetry.html'){
     if(mode==='both'){await page.getByRole('heading',{name:'AC Controller 1',exact:true}).waitFor();const card=page.locator('.sensor-telemetry-card').filter({has:page.getByRole('heading',{name:'AC Controller 1',exact:true})});assert((await card.innerText()).includes('Controlling only'));assert.equal(await card.locator('.rotation,.sensor-power-row').count(),0);assert.equal(await card.getByText('AC Device',{exact:true}).count(),0);}
     else assert.equal(await page.getByRole('heading',{name:'AC Controller 1',exact:true}).count(),0);
@@ -38,10 +38,13 @@ const root=path.resolve(__dirname,'..'),out=process.env.ECOTRACK_AUDIT_ARTIFACTS
     await page.locator('#sensorFleet').evaluate(element=>element.scrollTop=0);await page.screenshot({path:path.join(out,`telemetry-two-card-grid-${mode}-${theme}.png`)});
     if(mode==='both'){
      assert(positions[2].y>positions[0].y);
+     // Deliberately constrain the pane; a normal tall viewport can fit all three cards.
+     await page.locator('#sensorFleet').evaluate(element=>element.style.maxHeight='420px');
      const overflow=await page.locator('#sensorFleet').evaluate(element=>({scroll:element.scrollHeight,view:element.clientHeight}));assert(overflow.scroll>overflow.view);
      await page.locator('#sensorFleet').focus();await page.keyboard.press('End');await page.waitForFunction(()=>{const fleet=document.getElementById('sensorFleet');return fleet.scrollTop>=fleet.scrollHeight-fleet.clientHeight-1;});
      const top=await page.locator('#sensorFleet').evaluate(element=>element.scrollTop);await page.locator('#sensorRefresh').click();await page.waitForFunction(()=>!document.getElementById('sensorRefresh').disabled);
      const after=await page.locator('#sensorFleet').evaluate(element=>element.scrollTop);assert(Math.abs(after-top)<3,`Scroll position changed from ${top} to ${after}`);
+     await page.locator('#sensorFleet').evaluate(element=>element.style.removeProperty('max-height'));
     }
     selectedNodes=[nodes.find(node=>node.id==='combined')];await page.locator('#sensorRefresh').click();await page.waitForFunction(()=>!document.getElementById('sensorRefresh').disabled && document.getElementById('sensorCount').textContent==='1 device').catch(async error=>{throw new Error(error.message+'; count='+await page.locator('#sensorCount').innerText()+'; fleet='+await page.locator('#sensorFleet').innerText());});
     assert.equal(await page.locator('.sensor-telemetry-card').count(),1);
@@ -86,7 +89,10 @@ const root=path.resolve(__dirname,'..'),out=process.env.ECOTRACK_AUDIT_ARTIFACTS
   await page.locator('#cancelNodeModalBtn').click();assert(await page.locator('#nodeModal').evaluate(element=>element.classList.contains('hidden')));
   // Expose the real Details component without simulating successful physical Bluetooth/Wi-Fi.
   await page.evaluate(()=>{document.getElementById('nodeModal').classList.remove('hidden');for(const index of [1,2,3])document.getElementById('nodeStep'+index).classList.toggle('hidden',index!==3);});
-  for(const role of ['monitoring','controller','both']){await page.evaluate(role=>EcoTrackControllerRegistration.setDeviceMode(role),role);assert.equal(await page.locator('#nodeFormDeviceMode').inputValue(),role);assert.equal(await page.locator('#registrationSensorConfig').count(),0);assert.equal(await page.locator('#registrationIrConfig').isVisible(),role!=='monitoring');}
+  assert.equal(await page.locator('#nodeFormDeviceMode').count(), 0);
+  assert.equal(await page.evaluate(() => EcoTrackControllerRegistration.fields().device_mode), 'controller');
+  assert.equal(await page.locator('#registrationSensorConfig').count(), 0);
+  assert.equal(await page.locator('#registrationIrConfig').isVisible(), true);
   await page.screenshot({path:path.join(out,`registration-details-${mode}-${theme}.png`)});await page.locator('#cancelNodeModalBtn').click();
   await page.goto(site+'/staff.html');const label=mode==='monitoring'?'AC Device':mode==='both'?'AC Device':'AC Controller';await page.getByRole('heading',{name:label+' Maintenance Reports',exact:true}).waitFor();assert.equal((await page.locator('#maintenanceDeviceColumn').innerText()),label.toUpperCase());
   await page.waitForFunction(()=>window.EcoTrackMaintenance.getAircons().length>0);

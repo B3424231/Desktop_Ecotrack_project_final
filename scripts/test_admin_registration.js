@@ -3,10 +3,10 @@
 const {test}=require('node:test');
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
 const registration=require('../public/js/admin-registration');
-const receipt={adminId:'admin_new_fixture',authUserId:'22222222-2222-4222-8222-222222222222'};
-const input={username:'  Second Administrator  ',email:' SECOND@EXAMPLE.INVALID ',password:'CaseSensitive-fixture-password'};
-const normalized={username:'Second Administrator',email:'second@example.invalid',password:'CaseSensitive-fixture-password'};
-const payload={body:{profile:normalized},timeout:20000};
+const receipt={adminId:'admin_new_fixture',authUserId:'22222222-2222-4222-8222-222222222222',verificationRequired:true,emailSent:true};
+const input={username:'  Second Administrator  ',email:' SECOND@EXAMPLE.INVALID ',password:'CaseSensitive-fixture-password',workspaceName:' Second Campus '};
+const normalized={username:'Second Administrator',email:'second@example.invalid',password:'CaseSensitive-fixture-password',workspaceName:'Second Campus'};
+const payload={body:{action:'register-workspace',registration:normalized},timeout:20000};
 
 function fixture({signedIn=false,result,invokeError}={}){
  const calls={functions:[],unsafe:[]},session=signedIn?{access_token:'primary-fixture',refresh_token:'primary-refresh',user:{id:'existing-dashboard-user'}}:null,before=JSON.stringify(session);
@@ -29,7 +29,7 @@ test('provisionAdministrator supports a public function client with no Auth depe
 });
 test('new profile is normalized, passwords stay exact and supplied authority or approval fields are stripped',async()=>{
  const value=fixture();await registration.registerAdministrator(value.client,{...input,id:'injected',authUserId:'injected',role:'super-admin',userType:'admin',is_active:true,is_archived:false,approvalSession:{access_token:'not-forwarded'},approvalEmail:'existing@example.invalid',approvalPassword:'not-forwarded'});
- assert.deepEqual(value.calls.functions,[{name:'provision-admin',options:payload}]);assert.deepEqual(Object.keys(value.calls.functions[0].options.body.profile).sort(),['email','password','username']);value.unchanged();
+ assert.deepEqual(value.calls.functions,[{name:'provision-admin',options:payload}]);assert.deepEqual(Object.keys(value.calls.functions[0].options.body.registration).sort(),['email','password','username','workspaceName']);value.unchanged();
 });
 test('invalid profile fields are rejected before a function request',async()=>{
  const value=fixture();for(const profile of [undefined,{...input,username:'ab'},{...input,username:'x'.repeat(121)},{...input,email:'username'},{...input,email:'09123456789'},{...input,email:'a@b'},{...input,password:'short'},{...input,password:'x'.repeat(1025)}])await assert.rejects(registration.registerAdministrator(value.client,profile),error=>error.code==='INVALID_PROFILE');

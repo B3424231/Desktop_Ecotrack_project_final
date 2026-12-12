@@ -47,7 +47,8 @@ assert.match(showBattery('controller-two', 16), /16%/, 'A controller switch must
 assert.match(showBattery('controller-two', 17, { battery_charging: true, battery_charge_state: 'charging' }), /17%.*Charging/);
 assert.match(showBattery('controller-two', 16, { age: 46000 }), /16%/);
 assert.doesNotMatch(element.innerHTML, /Charging/);
-assert.match(showBattery('controller-two', null), /Not reported/);
+assert.match(showBattery('controller-two', null), /17%.*Last reading/);
+assert.doesNotMatch(element.innerHTML, /Charging/);
 assert.match(showBattery('controller-two', 18), /18%/);
 
 assert.match(showBattery('controller-three', 22), /22%/);
@@ -58,3 +59,38 @@ assert.match(element.className, /rose/);
 assert.match(showBattery('controller-three', 100, { advance: 0, age: 5000, battery_charging: false, battery_charge_state: 'full' }), /19%/);
 assert.doesNotMatch(element.innerHTML, /Fully charged/);
 console.log('PASS control battery: steady display, confirmed changes, controller switches, freshness and missing data.');
+
+const sessionValues = new Map();
+const sessionStorage = { getItem: key => sessionValues.get(key), setItem: (key, value) => sessionValues.set(key, value) };
+const batterySource = fs.readFileSync('public/js/battery-status.js', 'utf8');
+function loadBatteryPage() {
+  const window = { sessionStorage };
+  vm.runInNewContext(batterySource, { window });
+  return window.EcoTrackBattery;
+}
+function renderAfterRefresh(api, percent, advance = 5000) {
+  now += advance;
+  return api.render({ dataset: {} }, {
+    device_id: 'controller-refresh',
+    last_seen: new Date(now).toISOString(),
+    applied_config: { battery_percent_estimate: percent }
+  }, now, { stabilize: true });
+}
+
+let batteryPage = loadBatteryPage();
+assert.equal(renderAfterRefresh(batteryPage, 36).percent, 36);
+assert.equal(renderAfterRefresh(batteryPage, 37).percent, 36);
+batteryPage = loadBatteryPage();
+assert.equal(renderAfterRefresh(batteryPage, 37, 0).percent, 36, 'Reloading must not count the same heartbeat twice');
+assert.equal(renderAfterRefresh(batteryPage, 37).percent, 36);
+batteryPage = loadBatteryPage();
+assert.equal(renderAfterRefresh(batteryPage, 37).percent, 37, 'The third new heartbeat confirms the change across reloads');
+const unavailable = renderAfterRefresh(batteryPage, null);
+assert.equal(unavailable.percent, 37);
+assert.equal(unavailable.label, 'Last reading');
+assert.equal(unavailable.live, false);
+assert.equal(unavailable.charging, false);
+batteryPage = loadBatteryPage();
+assert.equal(renderAfterRefresh(batteryPage, 36).percent, 37, 'A transient missing reading must not discard the last stable percent');
+assert.equal(renderAfterRefresh(batteryPage, null, 46000).reported, false, 'Old battery estimates expire');
+console.log('PASS control battery refresh: session smoothing survives reloads, and missing estimates retain a labeled last reading briefly.');

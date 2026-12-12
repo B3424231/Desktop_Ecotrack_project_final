@@ -53,6 +53,7 @@ const fixtureScript=String.raw`(()=>{
    f.calls.push({operation:'rpc',name,isolated});
    const current=record.session?.user;
    if(name==='ecotrack_is_admin')return {data:!!current&&f.profileType==='admin'&&!f.inactive&&!f.archived,error:null};
+   if(name==='ecotrack_workspace_profile')return {data:null,error:{code:'PGRST202',message:'Workspace migration unavailable in this fixture'}};
    if(name==='ecotrack_my_profile'&&f.profileError){if(f.profileThrows)throw f.profileError;return {data:null,error:f.profileError};}
    if(name==='ecotrack_my_profile')return {data:current?{id:'fixture-admin-profile',authUserId:f.profileMismatch?'different-user':current.id,userType:f.profileType,role:f.profileType==='admin'?'Administrator':'Staff',name:'Fixture administrator',email:current.email,is_active:!f.inactive,isActive:!f.inactive,isArchived:f.archived}:null,error:null};
    return {data:[],error:null};

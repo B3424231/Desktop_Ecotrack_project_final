@@ -4,6 +4,7 @@
 <head>
   <script src="./js/battery-status.js?v=1"></script>
   <script src="./js/device-labels.js?v=1"></script>
+  <script src="./js/account-storage.js"></script>
   <script src="./js/app-mode.js?v=8"></script>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -22,8 +23,8 @@
   <script src="./js/supabase.umd.js"></script>
   <script src="./js/supabase-client.js"></script>
   <script src="./js/provisioning-errors.js?v=2"></script>
-  <script src="./js/hardware-cloud.js?v=13"></script>
-  <script src="./js/aircon-system.js?v=27"></script>
+  <script src="./js/hardware-cloud.js?v=14"></script>
+  <script src="./js/aircon-system.js?v=29"></script>
   <script src="./js/maintenance-modal.js?v=80"></script>
   <style>
     .no-scrollbar::-webkit-scrollbar {
@@ -227,7 +228,7 @@
         <!-- ============================================== -->
         <div id="tabReportsContent" class="flex-1 overflow-hidden flex flex-col">
           <!-- TOP STATS CARDS -->
-          <div id="pageMaintStats" class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3 mb-3 mx-2 shrink-0">
+          <div id="pageMaintStats" class="grid grid-cols-2 sm:grid-cols-3 gap-3 mb-3 mx-2 shrink-0">
             <!-- Dynamically populated by JS -->
           </div>
 
@@ -277,7 +278,7 @@
                   <!-- Status Filter Dropdown -->
                   <select id="pageReportStatusFilter"
                     class="w-auto min-w-[114px] sm:min-w-[126px] max-w-[145px] shrink-0 bg-white dark:bg-[#0c1328] border-[1.5px] border-gray-200 dark:border-[#10b981]/50 hover:border-[#10b981] dark:hover:border-[#10b981] focus:border-[#10b981] dark:focus:border-[#10b981] rounded-xl pl-2.5 pr-6 py-1.5 text-xs font-bold text-gray-700 dark:text-gray-200 focus:outline-none focus:ring-1 focus:ring-[#10b981]/40 cursor-pointer transition-all shadow-xs">
-                    <option value="all">All Status</option>
+                    <option value="all">All statuses</option><option value="open">Open work</option>
                     <option value="Pending">Pending</option>
                     <option value="Assigned">Assigned</option>
                     <option value="In Progress">In Progress</option>
@@ -355,7 +356,7 @@
             </div>
 
             <!-- REPORTS TABLE -->
-            <div class="eco-table-frame overflow-x-auto overflow-y-auto flex-1">
+            <div class="eco-table-frame maintenance-report-table overflow-x-auto overflow-y-auto flex-1">
               <table class="eco-data-table w-full">
                 <thead class="sticky top-0 bg-[#0b291d] dark:bg-[#081a14] text-white dark:text-[#a7f3d0]">
                   <tr class="text-left text-xs font-bold uppercase tracking-wider">
@@ -439,7 +440,7 @@
                 </div>
                 <select id="staffStatusFilter"
                   class="bg-gray-50 dark:bg-slate-950/40 border-[2px] border-gray-200 dark:border-white/10 rounded-lg px-3 py-2 text-sm font-bold text-gray-700 dark:text-gray-200 focus:outline-none focus:border-[#10b981] cursor-pointer transition-colors">
-                  <option value="all">All Status</option>
+                  <option value="all">All statuses</option><option value="open">Open work</option>
                   <option value="Online">Online</option>
                   <option value="Offline">Offline</option>
                 </select>
@@ -734,43 +735,7 @@
           </div>
         </div>
 
-        <!-- 4. PASSWORDS -->
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <div>
-            <label
-              class="block text-xs font-bold text-gray-700 dark:text-gray-300 mb-1 uppercase tracking-wide">Password</label>
-            <div class="relative flex items-center">
-              <input type="password" id="staffPassword" placeholder="••••••••"
-                class="w-full bg-gray-50 dark:bg-slate-950/50 border-2 border-gray-200 dark:border-white/10 text-gray-800 dark:text-gray-100 rounded-xl pl-3.5 pr-10 py-2 text-sm font-medium focus:outline-none focus:border-[#10b981] focus:ring-2 focus:ring-emerald-500/20 transition-all placeholder-gray-400">
-              <button type="button"
-                class="password-toggle-btn absolute right-2.5 p-1 text-gray-400 hover:text-[#10b981] dark:hover:text-[#64f0b6] transition-colors border-0 bg-transparent cursor-pointer flex items-center justify-center"
-                aria-label="Toggle password visibility" title="Show/Hide Password">
-                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"
-                  stroke-linecap="round" stroke-linejoin="round">
-                  <path d="M1 12C1 12 5 4 12 4C19 4 23 12 23 12C23 12 19 20 12 20C5 20 1 12 1 12Z"></path>
-                  <circle cx="12" cy="12" r="3"></circle>
-                </svg>
-              </button>
-            </div>
-          </div>
-          <div>
-            <label class="block text-xs font-bold text-gray-700 dark:text-gray-300 mb-1 uppercase tracking-wide">Confirm
-              Password</label>
-            <div class="relative flex items-center">
-              <input type="password" id="staffPasswordConfirm" placeholder="••••••••"
-                class="w-full bg-gray-50 dark:bg-slate-950/50 border-2 border-gray-200 dark:border-white/10 text-gray-800 dark:text-gray-100 rounded-xl pl-3.5 pr-10 py-2 text-sm font-medium focus:outline-none focus:border-[#10b981] focus:ring-2 focus:ring-emerald-500/20 transition-all placeholder-gray-400">
-              <button type="button"
-                class="password-toggle-btn absolute right-2.5 p-1 text-gray-400 hover:text-[#10b981] dark:hover:text-[#64f0b6] transition-colors border-0 bg-transparent cursor-pointer flex items-center justify-center"
-                aria-label="Toggle password visibility" title="Show/Hide Password">
-                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"
-                  stroke-linecap="round" stroke-linejoin="round">
-                  <path d="M1 12C1 12 5 4 12 4C19 4 23 12 23 12C23 12 19 20 12 20C5 20 1 12 1 12Z"></path>
-                  <circle cx="12" cy="12" r="3"></circle>
-                </svg>
-              </button>
-            </div>
-          </div>
-        </div>
+        <p class="text-sm text-gray-600 dark:text-gray-300">EcoTrack emails a temporary password so the technician can activate the account in the mobile app.</p>
 
         <div class="flex gap-3 pt-2">
           <button id="cancelRegisterBtn"
@@ -1030,8 +995,7 @@
           Successful
         </span>
         <h3 class="eco-primary-text text-xl font-extrabold tracking-tight" style="color: var(--eco-text) !important;">Staff Member Added</h3>
-        <p class="text-xs max-w-xs mt-1" style="color: var(--eco-secondary) !important;">New technician credentials
-          have been created and synced with the cloud database.</p>
+        <p id="successStaffEmailStatus" class="text-xs max-w-xs mt-1" style="color: var(--eco-secondary) !important;"></p>
       </div>
 
       <!-- Staff Preview Profile Card -->
@@ -1622,7 +1586,7 @@
         if(document.getElementById('maintenanceDeviceColumn'))document.getElementById('maintenanceDeviceColumn').textContent=deviceLabel.toUpperCase();
         const reports = window.EcoTrackMaintenance?.getReports() || [];
         const aircons = window.EcoTrackMaintenance?.getAircons() || [];
-        const staffList = JSON.parse(localStorage.getItem('ecoTrack_staff') || '[]');
+        const staffList = JSON.parse((window.EcoTrackAccountStorage || localStorage).getItem('ecoTrack_staff') || '[]');
 
         // Keep report identifiers as filter values; show controller names without room suffixes.
         const acMap = new Map();
@@ -1853,6 +1817,7 @@
           list = list.filter(r => {
             const eff = String(getEffectiveReportStatus(r) || '').toLowerCase().trim();
             const raw = String(r.status || '').toLowerCase().trim();
+            if (targetStatus === 'open') return !['closed','verified','completed'].includes(eff);
             if (targetStatus === 'completed') {
               return eff === 'completed' || eff === 'verified' || eff === 'closed' || raw === 'completed' || raw === 'verified' || raw === 'closed';
             } else if (targetStatus === 'for verification') {
@@ -2039,66 +2004,20 @@
 
         const statsContainer = document.getElementById('pageMaintStats');
         if (statsContainer) {
-          const isAll = pageStatus === 'all';
-          const isPending = pageStatus.toLowerCase() === 'pending';
-          const isInProgress = pageStatus.toLowerCase() === 'in progress';
-          const isForVerification = pageStatus.toLowerCase() === 'for verification';
-          const isCompleted = pageStatus.toLowerCase() === 'completed';
-          const isNeedsRepair = pageStatus.toLowerCase() === 'needs repair';
-          const isUnderRepair = pageStatus.toLowerCase() === 'under repair';
-
-          statsContainer.innerHTML = `
-            <div data-eco-summary="true" onclick="window.setPageStatusFilter('all')" class="eco-summary-card bg-white dark:bg-[#0c1328] border-2 ${isAll ? 'eco-summary-selected' : ''} rounded-xl p-3 shadow-sm flex flex-col justify-between cursor-pointer hover:border-[#10b981] transition-all" title="Click to show all reports">
-              <span class="eco-summary-label text-[11px] font-bold text-gray-700 dark:text-gray-300 uppercase tracking-wider">Total</span>
-              <div class="flex items-baseline justify-between mt-1">
-                <span class="eco-stat-value text-2xl font-black text-[#18392B] dark:text-cyan-400">${stats.total}</span>
-                <span class="eco-status-neutral text-[10px] text-emerald-700 dark:text-emerald-400 font-extrabold bg-emerald-50 dark:bg-emerald-950/60 px-1.5 py-0.5 rounded border border-emerald-400/30">All</span>
-              </div>
-            </div>
-            <div data-eco-summary="true" onclick="window.setPageStatusFilter('Pending')" class="eco-summary-card bg-white dark:bg-slate-900 border-2 ${isPending ? 'eco-summary-selected' : ''} rounded-xl p-3 shadow-sm flex flex-col justify-between cursor-pointer hover:border-amber-500 transition-all" title="Click to filter by Pending">
-              <span class="eco-summary-label text-[11px] font-extrabold text-amber-800 dark:text-amber-400 uppercase tracking-wider">Pending</span>
-              <div class="flex items-baseline justify-between mt-1">
-                <span class="eco-stat-value text-2xl font-black text-amber-600 dark:text-amber-400">${stats.pending}</span>
-                <span class="eco-status-neutral text-[10px] text-amber-800 dark:text-amber-300 font-extrabold bg-amber-50 dark:bg-amber-950/60 px-1.5 py-0.5 rounded border border-amber-400/30">Queued</span>
-              </div>
-            </div>
-            <div data-eco-summary="true" onclick="window.setPageStatusFilter('In Progress')" class="eco-summary-card bg-white dark:bg-slate-900 border-2 ${isInProgress ? 'eco-summary-selected' : ''} rounded-xl p-3 shadow-sm flex flex-col justify-between cursor-pointer hover:border-cyan-500 transition-all" title="Click to filter by In Progress">
-              <span class="eco-summary-label text-[11px] font-extrabold text-cyan-800 dark:text-cyan-400 uppercase tracking-wider">In Progress</span>
-              <div class="flex items-baseline justify-between mt-1">
-                <span class="eco-stat-value text-2xl font-black text-cyan-600 dark:text-cyan-400">${stats.inProgress}</span>
-                <span class="eco-status-info text-[10px] text-cyan-800 dark:text-cyan-300 font-extrabold bg-cyan-50 dark:bg-cyan-950/60 px-1.5 py-0.5 rounded border border-cyan-400/30">Active</span>
-              </div>
-            </div>
-            <div data-eco-summary="true" onclick="window.setPageStatusFilter('For Verification')" class="eco-summary-card bg-white dark:bg-slate-900 border-2 ${isForVerification ? 'eco-summary-selected' : ''} rounded-xl p-3 shadow-sm flex flex-col justify-between cursor-pointer hover:border-purple-500 transition-all" title="Click to filter by For Verification">
-              <span class="eco-summary-label text-[11px] font-extrabold text-purple-800 dark:text-purple-400 uppercase tracking-wider">For Verification</span>
-              <div class="flex items-baseline justify-between mt-1">
-                <span class="eco-stat-value text-2xl font-black text-purple-600 dark:text-purple-400">${stats.forVerification}</span>
-                <span class="eco-status-warning text-[10px] text-purple-800 dark:text-purple-300 font-extrabold bg-purple-50 dark:bg-purple-950/60 px-1.5 py-0.5 rounded border border-purple-400/30">Review</span>
-              </div>
-            </div>
-            
-            <div data-eco-summary="true" onclick="window.setPageStatusFilter('Completed')" class="eco-summary-card bg-white dark:bg-slate-900 border-2 ${isCompleted ? 'eco-summary-selected' : ''} rounded-xl p-3 shadow-sm flex flex-col justify-between cursor-pointer hover:border-[#10b981] transition-all" title="Click to filter by Completed">
-              <span class="eco-summary-label text-[11px] font-extrabold text-emerald-800 dark:text-emerald-400 uppercase tracking-wider">Completed</span>
-              <div class="flex items-baseline justify-between mt-1">
-                <span class="eco-stat-value text-2xl font-black text-[#10b981]">${stats.completed}</span>
-                <span class="eco-status-success text-[10px] text-emerald-800 dark:text-emerald-300 font-extrabold bg-emerald-50 dark:bg-emerald-950/60 px-1.5 py-0.5 rounded border border-emerald-400/30">Done</span>
-              </div>
-            </div>
-            <div data-eco-summary="true" onclick="window.setPageStatusFilter('Needs Repair')" class="eco-summary-card bg-white dark:bg-slate-900 border-2 ${isNeedsRepair ? 'eco-summary-selected' : ''} rounded-xl p-3 shadow-sm flex flex-col justify-between cursor-pointer hover:border-rose-500 transition-all" title="Click to filter by Needs Repair">
-              <span class="eco-summary-label text-[11px] font-extrabold text-rose-800 dark:text-rose-400 uppercase tracking-wider">Needs Repair</span>
-              <div class="flex items-baseline justify-between mt-1">
-                <span class="eco-stat-value text-2xl font-black text-rose-600 dark:text-rose-400">${stats.needsRepair}</span>
-                <span class="eco-status-danger text-[10px] text-rose-800 dark:text-rose-300 font-extrabold bg-rose-50 dark:bg-rose-950/60 px-1.5 py-0.5 rounded border border-rose-400/30">Alert</span>
-              </div>
-            </div>
-            <div data-eco-summary="true" onclick="window.setPageStatusFilter('Under Repair')" class="eco-summary-card bg-white dark:bg-slate-900 border-2 ${isUnderRepair ? 'eco-summary-selected' : ''} rounded-xl p-3 shadow-sm flex flex-col justify-between cursor-pointer hover:border-cyan-500 transition-all" title="Click to filter by Under Repair">
-              <span class="eco-summary-label text-[11px] font-extrabold text-cyan-800 dark:text-cyan-400 uppercase tracking-wider">Under Repair</span>
-              <div class="flex items-baseline justify-between mt-1">
-                <span class="eco-stat-value text-2xl font-black text-cyan-600 dark:text-cyan-400">${stats.underRepair}</span>
-                <span class="eco-status-info text-[10px] text-cyan-800 dark:text-cyan-300 font-extrabold bg-cyan-50 dark:bg-cyan-950/60 px-1.5 py-0.5 rounded border border-cyan-400/30">Fixing</span>
-              </div>
-            </div>
-          `;
+          const summaries = [
+            ['open', 'Open work', stats.total - stats.completed],
+            ['For Verification', 'Needs review', stats.forVerification],
+            ['all', 'All reports', stats.total]
+          ];
+          statsContainer.replaceChildren(...summaries.map(([filter, label, count]) => {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'eco-summary-card rounded-xl p-3 text-left' + (pageStatus === filter ? ' eco-summary-selected' : '');
+            button.setAttribute('aria-pressed', String(pageStatus === filter));
+            button.innerHTML = '<span class="eco-summary-label">'+label+'</span><strong class="eco-stat-value block text-2xl">'+count+'</strong>';
+            button.addEventListener('click', () => setPageStatusFilter(filter));
+            return button;
+          }));
         }
 
         // Filter list
@@ -2163,7 +2082,7 @@
               const res = window.EcoTrackMaintenance.resolveStaffAvatar(name);
               if (res) return res;
             }
-            const stored = localStorage.getItem('ecoTrack_staff');
+            const stored = (window.EcoTrackAccountStorage || localStorage).getItem('ecoTrack_staff');
             if (stored) {
               const arr = JSON.parse(stored);
               if (Array.isArray(arr)) {
@@ -2405,7 +2324,7 @@
           cols: 11,
           colWidths: ['w-24', 'w-28', 'w-28', 'w-24', 'w-20', 'w-32', 'w-24', 'w-20', 'w-24', 'w-28', 'w-20']
         });
-        window.EcoTrackSkeletons.renderStatsSkeleton('pageMaintStats', { count: 7 });
+        window.EcoTrackSkeletons.renderStatsSkeleton('pageMaintStats', { count: 3 });
       }
 
       // Initial render & global export

@@ -1,0 +1,120 @@
+/* Register AC Devices: page-scoped surfaces and controls. */
+html body.registry-page.app-shell .eco-device-registry { min-width:0; overflow:auto; background:var(--eco-canvas); }
+.registry-page .registry-heading { padding:24px; gap:20px; }
+.registry-page .registry-heading h1 { font-size:24px; letter-spacing:-.6px; line-height:1.25; }
+.registry-page .registry-heading p { margin-top:5px; font-size:13px; }
+.registry-page .registry-eyebrow { color:var(--eco-muted); font-size:10px; font-weight:700; letter-spacing:1.5px; text-transform:uppercase; }
+html body.registry-page.app-shell #nodeKpiStrip { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); padding:24px 24px 0; gap:14px; background:transparent!important; border:0; }
+html body.registry-page.app-shell #nodeKpiStrip > div { padding:18px 20px; border:1px solid var(--eco-border)!important; border-radius:14px; box-shadow:none!important; background:var(--eco-surface)!important; }
+.registry-page #nodeKpiStrip .registry-stat-label { color:var(--eco-muted); font-size:11px; font-weight:600; }
+.registry-page #nodeKpiStrip .registry-stat-number { display:block; font-size:30px; line-height:1.4; font-weight:700; letter-spacing:-1px; color:var(--eco-text); font-variant-numeric:tabular-nums; }
+.registry-page #nodeKpiStrip .registry-stat-note { display:block; font-size:11px; line-height:1.5; color:var(--eco-muted); }
+.registry-page #nodeKpiStrip .registry-stat-number.online { color:var(--eco-accent); }
+.registry-page #nodeKpiStrip .registry-stat-number.offline { color:var(--eco-danger); }
+.registry-page #nodeTableRegion { display:flex; flex-direction:column; flex:1; min-height:240px; min-width:0; padding:24px; gap:12px; }
+html body.registry-page.app-shell #nodeTableFrame { display:flex; flex-direction:column; flex:1; min-height:230px; min-width:0; border:1px solid var(--eco-border)!important; border-radius:14px; box-shadow:none!important; overflow:hidden; background:var(--eco-surface)!important; }
+.registry-toolbar { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:16px; padding:20px; border-bottom:1px solid var(--eco-border); }
+.registry-toolbar h2 { font-size:15px; font-weight:700; }
+.registry-toolbar p { font-size:12px; color:var(--eco-muted); margin-top:4px; }
+.registry-tools { display:flex; flex-wrap:wrap; gap:8px; }
+.registry-search { position:relative; }
+.registry-search svg { position:absolute; left:12px; top:12px; color:var(--eco-muted); pointer-events:none; }
+html body.registry-page.app-shell .registry-tools input { padding-left:36px; width:240px; }
+html body.registry-page.app-shell .registry-tools :is(input,select) { height:40px; font-size:12px; border:1px solid var(--eco-border)!important; border-radius:9px; background:var(--eco-canvas)!important; color:var(--eco-text)!important; }
+.registry-tools select { padding:0 32px 0 12px; }
+.registry-page #nodeTableScroll { flex:1; min-height:0; min-width:0; overflow:auto; }
+.registry-page #nodeTableScroll table { min-width:1120px; }
+.registry-page #nodeTableScroll thead { position:sticky; top:0; z-index:1; }
+html body.registry-page.app-shell #nodeTableScroll th { font-size:10px; letter-spacing:.6px; padding:13px 16px; background:var(--eco-raised)!important; color:var(--eco-muted)!important; }
+html body.registry-page.app-shell #nodeTableScroll td { padding:20px 16px; font-size:12px; vertical-align:middle; border-bottom:1px solid var(--eco-border); }
+.registry-page #nodeTableBody tr:last-child td { border-bottom:0; }
+html body.registry-page.app-shell #nodeTableBody tr { background:var(--eco-surface)!important; }
+html body.registry-page.app-shell #nodeTableBody tr:hover { background:var(--eco-raised)!important; }
+.registry-primary { color:var(--eco-text); font-weight:600; overflow-wrap:anywhere; max-width:220px; }
+.registry-secondary { display:block; font-size:11px; line-height:1.55; color:var(--eco-muted); margin-top:4px; overflow-wrap:anywhere; max-width:220px; }
+.registry-mono { font-family:ui-monospace,SFMono-Regular,Consolas,monospace; font-size:11px; }
+.registry-status { display:inline-flex; align-items:center; gap:6px; border-radius:7px; padding:5px 8px; font-size:11px; font-weight:600; color:var(--eco-muted); background:var(--eco-raised); white-space:nowrap; }
+.registry-status::before { content:""; width:6px; height:6px; border-radius:50%; background:currentColor; }
+.registry-status[data-state="online"] { color:var(--eco-success); background:var(--eco-success-bg); }
+.registry-status[data-state="offline"] { color:var(--eco-danger); background:var(--eco-danger-bg); }
+.registry-status[data-state="sleeping"] { color:var(--eco-warning); background:var(--eco-warning-bg); }
+.registry-row-actions { display:flex; gap:6px; justify-content:flex-end; }
+html body.registry-page.app-shell :is(.registry-button,.registry-row-actions button) { display:inline-flex; align-items:center; justify-content:center; gap:7px; min-height:38px; padding:8px 12px; border:1px solid var(--eco-border)!important; border-radius:9px; background:var(--eco-surface)!important; color:var(--eco-text)!important; font-size:12px; font-weight:600; cursor:pointer; box-shadow:none!important; transition:background .15s,border-color .15s; }
+html body.registry-page.app-shell .registry-row-actions .ping-btn { color:var(--eco-accent)!important; background:var(--eco-success-bg)!important; border-color:transparent!important; }
+html body.registry-page.app-shell .registry-row-actions .registry-more { min-width:38px; padding:6px; font-size:20px; }
+html body.registry-page.app-shell button:hover:not(:disabled) { transform:none!important; }
+html body.registry-page.app-shell :is(button,input,select,summary):focus-visible { outline:2px solid var(--eco-accent)!important; outline-offset:3px; }
+html body.registry-page.app-shell button:disabled { opacity:.5; cursor:not-allowed!important; }
+.registry-page #nodeTableFooter { flex-shrink:0; padding:14px 20px; font-size:11px; background:var(--eco-surface)!important; }
+.registry-page #nodePageInfo { font-weight:400; }
+.registry-feedback { font-size:12px; color:var(--eco-muted); display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+.registry-feedback[data-state="error"] { color:var(--eco-danger); }
+.registry-feedback button { text-decoration:underline; font-weight:600; }
+.registry-empty { padding:44px 20px; text-align:center; }
+.registry-empty h3 { font-size:15px; font-weight:600; margin:10px 0 6px; }
+.registry-empty p { font-size:12px; color:var(--eco-muted); margin-bottom:16px; }
+.registry-empty svg { margin:auto; color:var(--eco-muted); }
+.registry-page [hidden] { display:none!important; }
+
+/* Dialogs share clear headers, scrollable content and stable action bars. */
+html body.registry-page.app-shell :is(#nodeModal,#editNodeModal,#viewNodeModal,#pingDeviceModal,#deleteNodeModal) { padding:24px; background:#020617ad!important; backdrop-filter:blur(5px); }
+html body.registry-page.app-shell :is(#nodeModal,#editNodeModal,#viewNodeModal,#pingDeviceModal,#deleteNodeModal) > div { border:1px solid var(--eco-border)!important; border-radius:18px!important; box-shadow:0 24px 80px #0005!important; background:var(--eco-surface)!important; max-height:calc(100dvh - 48px); min-width:0; }
+html body.registry-page.app-shell :is(#nodeModal,#editNodeModal,#viewNodeModal,#pingDeviceModal,#deleteNodeModal) > div > :first-child:not(input) { border-radius:17px 17px 0 0; }
+html body.registry-page.app-shell :is(#nodeModal,#editNodeModal,#viewNodeModal,#pingDeviceModal) > div > :first-child { padding:20px 24px; background:var(--eco-surface)!important; }
+html body.registry-page.app-shell :is(#nodeModal,#editNodeModal,#viewNodeModal,#pingDeviceModal,#deleteNodeModal) h3 { font-size:18px; letter-spacing:-.3px; }
+html body.registry-page.app-shell :is(#nodeModal,#editNodeModal,#viewNodeModal,#pingDeviceModal,#deleteNodeModal) button { min-height:36px; border-radius:8px!important; font-size:12px; box-shadow:none!important; }
+html body.registry-page.app-shell :is(#nodeModal,#editNodeModal,#viewNodeModal,#pingDeviceModal,#deleteNodeModal) button[aria-label^="Close"] { min-width:36px; color:var(--eco-muted)!important; border:1px solid var(--eco-border)!important; background:var(--eco-surface)!important; }
+html body.registry-page.app-shell :is(#nodeModal,#editNodeModal,#viewNodeModal,#pingDeviceModal,#deleteNodeModal) :is(input:not([type="radio"]):not([type="hidden"]),select) { min-height:42px; border-radius:8px!important; font-size:13px; }
+html body.registry-page.app-shell :is(#nodeModal,#editNodeModal,#viewNodeModal,#pingDeviceModal,#deleteNodeModal) :is(input,select)[readonly] { color:var(--eco-muted)!important; }
+html body.registry-page.app-shell :is(#openAddNodeBtn,#saveNodeBtn,#saveEditNodeBtn,#nodeNextStepBtn) { min-height:42px; padding:10px 18px; font-size:12px; border-radius:9px!important; background:var(--eco-action)!important; color:#fff!important; box-shadow:none!important; }
+html body.registry-page.app-shell :is(#saveNodeBtn,#openAddNodeBtn) span { color:#fff!important; }
+html body.registry-page.app-shell :is(#cancelNodeModalBtn,#cancelEditNodeBtn,#cancelDeleteNodeBtn,#closeViewNodeModalBtn,#closePingModalBtn,#copyPingDetailsBtn,#nodePrevStepBtn) { background:var(--eco-surface)!important; color:var(--eco-text)!important; border:1px solid var(--eco-border)!important; }
+html body.registry-page.app-shell #confirmDeleteNodeBtn { background:#be123c!important; color:#fff!important; }
+html body.registry-page.app-shell #confirmDeleteNodeBtn span { color:#fff!important; }
+.registry-page #nodeModal > div { width:min(780px,100%); }
+.registry-page #nodeModal .registration-body { padding:20px 24px; }
+.registry-page #nodeModal .registration-footer { padding:16px 24px; background:var(--eco-surface)!important; }
+.registry-page #nodeModal #registrationCloudStatus { position:relative; box-shadow:none; padding:14px; border-radius:10px; }
+.registry-page #nodeModal .registration-assignment label { min-height:48px; font-size:13px; }
+.registry-page #nodeModal #nodeStep3 { gap:20px; }
+.registry-page #nodeModal .registration-details { padding:14px; background:var(--eco-canvas); border-color:var(--eco-border); }
+.registry-page #nodeModal .registration-details summary { color:var(--eco-secondary); }
+.registry-page #nodeModal #registrationBrandList button { min-height:36px; }
+.registry-page #nodeModal #registrationPasswordToggle { min-height:34px; }
+.registry-page #deleteNodeModal > div { overflow:auto; }
+.registry-page #editNodeModal > div { width:min(720px,100%); }
+.registry-page #viewNodeModal > div { width:min(800px,100%); }
+.registry-page #pingDeviceModal > div { width:min(760px,100%); }
+.registry-page #pingTerminalOutput { white-space:pre-wrap; overflow-wrap:anywhere; }
+.registry-page #nodeContextMenu { border-radius:12px; padding:6px; border-color:var(--eco-border)!important; background:var(--eco-surface)!important; }
+.registry-page #nodeContextMenu button { min-height:40px; border-radius:7px; }
+@media (max-width:1100px) {
+  .registry-toolbar { align-items:flex-start; flex-direction:column; }
+  .registry-tools { width:100%; }
+  .registry-search { flex:1; }
+  html body.registry-page.app-shell .registry-tools input { width:100%; }
+}
+@media (max-width:640px) {
+  .registry-page .registry-heading { align-items:flex-start; flex-direction:column; padding:20px 16px; gap:16px; }
+  .registry-page .registry-heading h1 { font-size:21px; }
+  html body.registry-page.app-shell #nodeKpiStrip { grid-template-columns:repeat(2,minmax(0,1fr)); padding:16px 16px 0; gap:8px; }
+  html body.registry-page.app-shell #nodeKpiStrip > div { padding:12px; }
+  .registry-page #nodeKpiStrip .registry-stat-number { font-size:25px; }
+  .registry-page #nodeTableRegion { padding:16px; min-height:320px; flex:none; }
+  .registry-toolbar { padding:16px; gap:12px; }
+  .registry-search { flex-basis:100%; }
+  .registry-tools select { flex:1; min-width:0; }
+  html body.registry-page.app-shell :is(#nodeModal,#editNodeModal,#viewNodeModal,#pingDeviceModal,#deleteNodeModal) { padding:10px; }
+  html body.registry-page.app-shell :is(#nodeModal,#editNodeModal,#viewNodeModal,#pingDeviceModal,#deleteNodeModal) > div { max-height:calc(100dvh - 20px); }
+  html body.registry-page.app-shell :is(#nodeModal,#editNodeModal,#viewNodeModal,#pingDeviceModal) > div > :first-child { padding:16px; }
+  .registry-page #nodeModal .registration-body { padding:16px; }
+  .registry-page #nodeModal .registration-footer { padding:12px 16px; }
+  .registry-page #nodeModal .registration-assignment { flex-direction:column; }
+  .registry-page #nodeTableScroll { max-height:55vh; }
+}
+@media (prefers-reduced-motion:reduce) { .registry-page *, .registry-page *::before { animation:none!important; transition:none!important; } }
+
+html body.registry-page.app-shell #nodeModal :is(#nodeStepTab1,#nodeStepTab2,#nodeStepTab3) { background:transparent!important; color:var(--eco-muted)!important; box-shadow:none!important; border:0!important; }
+html body.registry-page.app-shell #nodeModal :is(#nodeStepTab1,#nodeStepTab2,#nodeStepTab3)[aria-current="step"] { background:var(--eco-selected)!important; color:var(--eco-accent)!important; opacity:1!important; }
+html body.registry-page.app-shell #nodeModal :is(#nodeStepTab1,#nodeStepTab2,#nodeStepTab3)[aria-current="step"] span { color:inherit!important; }
+html body.registry-page.app-shell :is(#nodeModal,#editNodeModal,#deleteNodeModal) .registration-error { color:var(--eco-danger)!important; }

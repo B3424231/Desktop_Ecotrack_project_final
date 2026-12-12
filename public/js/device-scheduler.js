@@ -18,7 +18,7 @@
     const intervalUnit = seconds % 3600 === 0 ? 'Hours' : seconds % 60 === 0 ? 'Minutes' : 'Seconds';
     return { intervalUnit, intervalVal: seconds / intervalUnits[intervalUnit] };
   }
-  const readCache = key => { try { const value = JSON.parse(localStorage.getItem(key) || '[]'); return Array.isArray(value) ? value : value && typeof value === 'object' ? Object.values(value) : []; } catch (_) { return []; } };
+  const readCache = key => { try { const value = JSON.parse((window.EcoTrackAccountStorage || localStorage).getItem(key) || '[]'); return Array.isArray(value) ? value : value && typeof value === 'object' ? Object.values(value) : []; } catch (_) { return []; } };
   function locationParts(value) {
     if (typeof value !== 'string') return [];
     const legacy = /^\s*(.+?)\s*\(([^()]*)\)\s*$/.exec(value);
@@ -31,9 +31,9 @@
     const endpoint = new URL(window.ECOTRACK_CONFIG?.backendUrl || window.electron?.env?.BACKEND_URL || 'http://localhost:5000');
     if (!['http:', 'https:'].includes(endpoint.protocol) || !['localhost', '127.0.0.1', '[::1]'].includes(endpoint.hostname)) throw new Error('Device schedules require the local backend.');
     const response = await fetch(endpoint.origin + '/api/monitoring/devices', { cache: 'no-store', signal: AbortSignal.timeout(8000) });
-    if (!response.ok) throw new Error('Local AC device schedules unavailable.');
+    if (!response.ok) throw new Error('Local AC controller schedules unavailable.');
     const data = await response.json();
-    if (!Array.isArray(data.items)) throw new Error('Local AC device schedules unavailable.');
+    if (!Array.isArray(data.items)) throw new Error('Local AC controller schedules unavailable.');
     return data.items;
   }
   function scheduleFields(source, registered = false) {
@@ -99,10 +99,10 @@
       const deviceStatus = hardware ? getSchedulerDeviceState(hardware) : 'unknown';
       if (!row.controller) row.status = deviceStatus !== 'unknown' ? deviceStatus : monitorStatus;
       else if (sharedDevice && row.status === 'unknown') row.status = monitorStatus;
-      else if (!sharedDevice) row.connectionDetail = 'AC device: ' + monitorStatus[0].toUpperCase() + monitorStatus.slice(1);
+      else if (!sharedDevice) row.connectionDetail = 'Monitoring connection: ' + monitorStatus[0].toUpperCase() + monitorStatus.slice(1);
       const localSaved = localSchedule.wakeTime || localSchedule.sleepTime || localSchedule.seconds != null;
       const registrySaved = registrySchedule.wakeTime || registrySchedule.sleepTime || registrySchedule.seconds != null;
-      row.deliveryNote = mismatch ? 'Stored schedules differ. Apply to sync both.' : localSaved ? 'AC device saved locally · hardware unconfirmed.' : registrySaved ? 'Registered device schedule · hardware unconfirmed.' : 'No AC device reporting schedule saved.';
+      row.deliveryNote = mismatch ? 'Stored schedules differ. Apply to sync both.' : localSaved ? 'AC controller saved locally · hardware unconfirmed.' : registrySaved ? 'Registered device schedule · hardware unconfirmed.' : 'No AC controller reporting schedule saved.';
     }
     for (const row of rows) {
       const draft = scheduleDrafts.get(row.id);
@@ -172,7 +172,7 @@
         window.EcoDataBus?.mutate(sessionKey, { sensors, snapshot, hardwareStates });
         $('sensorConnection').textContent = sensorReady ? 'Local backend connected' +
           (!cloudReady ? ' · ' + (loadedMode === 'both' ? 'controller' : 'device') + ' registry unavailable' : '') :
-          'Controller registry connected · local AC device schedules unavailable';
+          'Controller registry connected · local AC controller schedules unavailable';
         if (window.electron?.invoke && !registrySyncing && Date.now() - registrySyncAt >= 15000) {
           registrySyncAt = Date.now(); registrySyncing = true;
           void bounded(window.electron.invoke('monitoring-sync-registry'), 8000)
@@ -200,18 +200,18 @@
     let sensorSaved = false;
     try {
       if (node.monitorId) {
-        if (!window.electron?.invoke) throw new Error('Open the desktop app to save AC device schedules.');
+        if (!window.electron?.invoke) throw new Error('Open the desktop app to save AC controller schedules.');
         const result = await window.electron.invoke('monitoring-admin-request', { action: 'schedule', id: node.monitorId, data: { wake_time: wake, sleep_time: sleep, interval_seconds: seconds } });
-        if (!result?.success) throw new Error(result?.error || 'AC device schedule could not be saved.');
+        if (!result?.success) throw new Error(result?.error || 'AC controller schedule could not be saved.');
         sensorSaved = true;
       }
       Object.assign(node, { wakeTime: wake, sleepTime: sleep, intervalVal: interval, intervalUnit: unit });
       if (node.controller) {
         const queued = await applyNodeSchedule(id, button, { controllerOnly: true });
-        feedback((sensorSaved ? 'AC device saved locally · hardware unconfirmed. ' : '') + (queued?.id ? 'Controller queued; awaiting its receipt.' : 'Controller was not queued. Retry when connected.'));
-        if (!queued?.id) button.textContent = sensorSaved ? 'AC device saved' : 'Retry';
-      } else { button.textContent = 'Saved locally'; feedback('AC device saved locally · hardware unconfirmed.'); scheduleDrafts.delete(id); }
-    } catch (error) { feedback((sensorSaved ? 'AC device saved locally. ' : '') + error.message); button.textContent = 'Retry'; }
+        feedback((sensorSaved ? 'AC controller saved locally · hardware unconfirmed. ' : '') + (queued?.id ? 'Controller queued; awaiting its receipt.' : 'Controller was not queued. Retry when connected.'));
+        if (!queued?.id) button.textContent = sensorSaved ? 'AC controller saved' : 'Retry';
+      } else { button.textContent = 'Saved locally'; feedback('AC controller saved locally · hardware unconfirmed.'); scheduleDrafts.delete(id); }
+    } catch (error) { feedback((sensorSaved ? 'AC controller saved locally. ' : '') + error.message); button.textContent = 'Retry'; }
     finally { saving = false; button.disabled = false; }
   }
   window.EcoDeviceScheduler = Object.freeze({ load, apply });

@@ -5,10 +5,10 @@ function ecoEscapeHtml(value) { return String(value ?? '').replace(/[&<>"']/g, c
 // Display functional names while preserving raw identifiers for transport.
 function ecoDeviceDisplayName(value) {
   const text = String(value || '').trim();
-  if (!text) return 'AC device';
-  if (/^(?:EcoTrack[-_])?(?:esp32(?:s3)?|heltec)[-_:]/i.test(text)) return 'AC device ' + text.split(/[-_]/).at(-1).slice(-6).toUpperCase();
-  return text.replace(/\b(?:AC\s+)?Sensors\b/gi, 'AC devices')
-    .replace(/\b(?:AC\s+)?Sensor(?:\s+Device)?\b/gi, 'AC device')
+  if (!text) return 'AC controller';
+  if (/^(?:EcoTrack[-_])?(?:esp32(?:s3)?|heltec)[-_:]/i.test(text)) return 'AC controller ' + text.split(/[-_]/).at(-1).slice(-6).toUpperCase();
+  return text.replace(/\b(?:AC\s+)?Sensors\b/gi, 'AC controllers')
+    .replace(/\b(?:AC\s+)?Sensor(?:\s+Device)?\b/gi, 'AC controller')
     .replace(/\b(?:ESP32(?:[- ]?S3)?|Heltec(?: V3)?|MCP9808|MPX5010DP|LM393(?:DR)?|SX1262|2N2222?A?)\b/gi, 'device');
 }
 // Identifier fields retain their complete saved value; friendly-name rules do not apply.

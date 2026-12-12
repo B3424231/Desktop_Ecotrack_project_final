@@ -4,10 +4,11 @@
 <head>
   <script src="./js/battery-status.js?v=1"></script>
   <script src="./js/device-labels.js?v=2"></script>
+  <script src="./js/account-storage.js"></script>
   <script src="./js/app-mode.js?v=8"></script>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Register AC Devices - EcoTrack Aircon IoT</title>
+  <title>AC Controllers - EcoTrack Aircon IoT</title>
   <script src="./vendor/tailwindcss.js"></script>
   <script>
     tailwind.config = {
@@ -26,39 +27,11 @@
     }
   </script>
   <link rel="stylesheet" href="./styles.css?v=70">
-  <link rel="stylesheet" href="./css/controller-registration.css?v=5">
+  <link rel="stylesheet" href="./css/controller-registration.css?v=6">
+  <link rel="stylesheet" href="./css/device-registry.css?v=1">
+  <link rel="stylesheet" href="./css/device-wifi.css?v=1">
   <style>
     html:not([data-eco-mode="controller"]) [data-ir-monitor-column] { display:none!important; }
-    /* Fill the remaining page height; rows scroll separately from pagination. */
-    #nodeTableRegion, #nodeTableFrame { display:flex; flex-direction:column; flex:1; min-height:0; min-width:0; }
-    #nodeTableFrame { overflow:hidden; }
-    #nodeTableScroll { flex:1; min-height:0; min-width:0; overflow:auto; }
-    #nodeTableScroll thead { position:sticky; top:0; z-index:1; }
-    #nodeTableScroll table:has(> tbody > tr:only-child > td[colspan]) { height:100%; }
-    #nodeTableFooter { flex-shrink:0; }
-
-    /* High-contrast status pill guarantees for Register AC Devices */
-    .node-status-online {
-      background-color: #ecfdf5 !important;
-      color: #065f46 !important;
-      border: 1px solid #a7f3d0 !important;
-    }
-    .node-status-offline {
-      background-color: #fef2f2 !important;
-      color: #991b1b !important;
-      border: 1px solid #fecaca !important;
-    }
-    .dark .node-status-online {
-      background-color: rgba(16, 185, 129, 0.18) !important;
-      color: #6ee7b7 !important;
-      border: 1px solid rgba(16, 185, 129, 0.4) !important;
-    }
-    .dark .node-status-offline {
-      background-color: rgba(244, 63, 94, 0.18) !important;
-      color: #fda4af !important;
-      border: 1px solid rgba(244, 63, 94, 0.4) !important;
-    }
-
     /* Custom sleek scrollbar for modal Wi-Fi and BLE lists */
     .custom-scrollbar,
     #scannedWifiList,
@@ -105,9 +78,11 @@
   </style>
   <script src="./js/supabase.umd.js"></script>
   <script src="./js/supabase-client.js"></script>
-  <script src="./js/hardware-cloud.js?v=13"></script>
+  <script src="./js/hardware-cloud.js?v=18"></script>
   <script src="./js/controller-locations.js?v=1"></script>
-  <script src="./js/controller-registration.js?v=4"></script>
+  <script src="./js/controller-registration.js?v=5"></script>
+  <script src="./js/device-registry.js?v=2"></script>
+  <script src="./js/device-wifi.js?v=1"></script>
   <script src="./js/page-state.js?v=1"></script>
   <script src="./js/sidebar.js?v=2"></script>
   <script src="./js/sidebar-loader.js?v=33"></script>
@@ -115,17 +90,17 @@
   <script src="./js/eco-network.js"></script>
   <script src="./js/eco-data-bus.js"></script>
   <script src="./js/skeletons.js"></script>
-  <script src="./js/aircon-system.js?v=27"></script>
+  <script src="./js/aircon-system.js?v=30"></script>
 </head>
 
-<body class="app-shell bg-gray-50 dark:bg-[#0a0f1d] text-slate-800 dark:text-slate-100 transition-colors duration-200">
+<body class="registry-page app-shell bg-gray-50 dark:bg-[#0a0f1d] text-slate-800 dark:text-slate-100 transition-colors duration-200">
   <div class="flex h-screen">
     <!-- Sidebar injected by sidebar-loader.js -->
 
     <!-- MAIN CONTENT -->
     <main class="eco-device-registry flex-1 flex flex-col overflow-hidden">
       <!-- TOP HEADER -->
-      <header class="bg-white dark:bg-[#0c1328] border-b border-gray-200 dark:border-white/5 px-6 py-3.5 flex justify-between items-center z-10 shadow-sm flex-shrink-0">
+      <header class="registry-heading bg-white dark:bg-[#0c1328] border-b border-gray-200 dark:border-white/5 px-6 py-3.5 flex justify-between items-center z-10 shadow-sm flex-shrink-0">
         <div class="flex items-center gap-3">
           <div class="w-9 h-9 rounded-lg bg-teal-500/10 border border-teal-500/30 flex items-center justify-center text-teal-400">
             <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8">
@@ -142,8 +117,9 @@
             </svg>
           </div>
           <div>
-            <h1 class="eco-primary-text text-xl font-extrabold text-[#18392B] dark:text-white tracking-tight">Register AC Devices</h1>
-            <p class="text-[11px] font-medium text-gray-500 dark:text-gray-400">Manage AC devices, Wi-Fi connectivity, and aircon assignments</p>
+            <div class="registry-eyebrow">Controller connectivity</div>
+            <h1 class="eco-primary-text text-xl font-extrabold text-[#18392B] dark:text-white tracking-tight">AC Controllers</h1>
+            <p class="text-[11px] font-medium text-gray-500 dark:text-gray-400">Manage AC controllers, Wi-Fi connectivity, and aircon assignments</p>
           </div>
         </div>
 
@@ -152,45 +128,40 @@
             <line x1="12" y1="5" x2="12" y2="19"></line>
             <line x1="5" y1="12" x2="19" y2="12"></line>
           </svg>
-          <span>Register AC Device</span>
+          <span>Add controller</span>
         </button>
       </header>
 
-      <!-- KPI METRICS STRIP -->
-      <div id="nodeKpiStrip" class="px-6 py-4 grid grid-cols-1 sm:grid-cols-4 gap-4 border-b border-gray-200 dark:border-white/5 bg-slate-100/50 dark:bg-black/20 flex-shrink-0">
-        <div class="bg-white dark:bg-[#0c1328] p-3.5 rounded-xl border border-slate-200 dark:border-white/5 shadow-sm">
-          <span class="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-gray-400 block">Total Registered Devices</span>
-          <span id="nodeKpiTotal" class="text-2xl font-black text-cyan-600 dark:text-cyan-400">--</span>
-        </div>
-        <div class="bg-white dark:bg-[#0c1328] p-3.5 rounded-xl border border-slate-200 dark:border-white/5 shadow-sm">
-          <span class="text-[10px] font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-400 block">Connected Devices</span>
-          <span id="nodeKpiConnected" class="text-2xl font-black text-emerald-600 dark:text-emerald-400">3</span>
-        </div>
-        <div class="bg-white dark:bg-[#0c1328] p-3.5 rounded-xl border border-slate-200 dark:border-white/5 shadow-sm">
-          <span class="text-[10px] font-bold uppercase tracking-wider text-rose-700 dark:text-rose-400 block">Offline Devices</span>
-          <span id="nodeKpiOffline" class="text-2xl font-black text-rose-600 dark:text-rose-400">1</span>
-        </div>
-        <div class="bg-white dark:bg-[#0c1328] p-3.5 rounded-xl border border-slate-200 dark:border-white/5 shadow-sm">
-          <span class="text-[10px] font-bold uppercase tracking-wider text-teal-700 dark:text-teal-300 block">Managed Aircons</span>
-          <span id="nodeKpiAircons" class="text-2xl font-black text-teal-600 dark:text-teal-300">4</span>
-        </div>
-      </div>
+      <section id="nodeKpiStrip" aria-label="Controller overview">
+        <div><span class="registry-stat-label">Registered controllers</span><span id="nodeKpiTotal" class="registry-stat-number">—</span><span id="nodeKpiOther" class="registry-stat-note">Awaiting controller records</span></div>
+        <div><span class="registry-stat-label">Connected</span><span id="nodeKpiConnected" class="registry-stat-number online">—</span><span class="registry-stat-note">Available for cloud commands</span></div>
+        <div><span class="registry-stat-label">Offline</span><span id="nodeKpiOffline" class="registry-stat-number offline">—</span><span class="registry-stat-note">Check power and network</span></div>
+        <div><span class="registry-stat-label">Assigned air conditioners</span><span id="nodeKpiAircons" class="registry-stat-number">—</span><span class="registry-stat-note">Linked to these controllers</span></div>
+      </section>
 
       <!-- DESKTOP NODE TABLE -->
       <div id="nodeTableRegion" class="flex-1 p-6">
         <div id="nodeTableFrame" class="eco-table-frame bg-white dark:bg-[#0c1328] rounded-2xl overflow-hidden border border-slate-200 dark:border-white/10 shadow-sm">
-          <div id="nodeTableScroll">
+          <div class="registry-toolbar">
+            <div><h2>Controller directory</h2><p>Connection, network, and AC assignments in one place.</p></div>
+            <div class="registry-tools">
+              <label class="registry-search"><span class="sr-only">Search controllers</span><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="10" cy="10" r="6"/><path d="m15 15 5 5"/></svg><input id="nodeSearch" type="search" placeholder="Search controllers or networks" autocomplete="off"></label>
+              <label><span class="sr-only">Connection status</span><select id="nodeStatusFilter"><option value="all">All statuses</option><option value="online">Connected</option><option value="offline">Offline</option><option value="sleeping">Sleeping</option><option value="unknown">Unknown</option></select></label>
+              <button id="nodeRefreshBtn" type="button" class="registry-button" aria-busy="false"><svg aria-hidden="true" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 7v5h-5M4 17v-5h5"/><path d="M6 7a7 7 0 0 1 12-1l2 3M4 15l2 3a7 7 0 0 0 12-1"/></svg>Refresh</button>
+            </div>
+          </div>
+          <div id="nodeTableScroll" tabindex="0" role="region" aria-label="Registered AC controllers">
           <table class="eco-data-table w-full text-left text-xs min-w-[950px]">
             <thead class="bg-slate-50 dark:bg-black/40 border-b border-slate-200 dark:border-white/10 text-slate-700 dark:text-slate-300 uppercase tracking-wider font-extrabold text-[11px]">
               <tr>
                 <th scope="col" class="py-3.5 px-4">Device ID</th>
-                <th scope="col" class="py-3.5 px-4">Device Name</th>
+                <th scope="col" class="py-3.5 px-4">Controller Name</th>
                 <th scope="col" class="py-3.5 px-4">Status</th>
-                <th scope="col" class="py-3.5 px-4">WiFi Signal</th>
+                <th scope="col" class="py-3.5 px-4">Wi-Fi signal</th>
                 <th scope="col" class="py-3.5 px-4">IP / Network</th>
                 <th scope="col" class="py-3.5 px-4">Assigned Aircons</th>
                 <th scope="col" data-ir-monitor-column class="py-3.5 px-4">IR Monitoring</th>
-                <th scope="col" class="py-3.5 px-4">Last Seen</th>
+                <th scope="col" class="py-3.5 px-4">Last seen</th>
                 <th scope="col" class="py-3.5 px-4 text-right">Actions</th>
               </tr>
             </thead>
@@ -202,7 +173,7 @@
 
           <!-- Nodes Table Pagination (20 items per page) -->
           <div id="nodeTableFooter" class="p-4 border-t border-slate-200 dark:border-white/10 flex flex-col sm:flex-row justify-between items-center gap-3 bg-slate-50/50 dark:bg-black/20 text-xs">
-            <span id="nodePageInfo" class="font-bold text-slate-500 dark:text-gray-400">Showing 0 of 0 AC devices</span>
+            <span id="nodePageInfo" class="font-bold text-slate-500 dark:text-gray-400">Showing 0 of 0 AC controllers</span>
             <div class="flex items-center gap-2">
               <button id="nodePrevBtn" type="button" disabled class="px-3 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-white/10 text-xs font-bold text-slate-700 dark:text-gray-300 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 disabled:cursor-not-allowed transition-all cursor-pointer">Previous</button>
               <span id="nodePaginationPages" class="font-bold px-1 text-slate-700 dark:text-gray-300">Page 1 of 1</span>
@@ -210,6 +181,7 @@
             </div>
           </div>
         </div>
+        <div id="nodeRegistryFeedback" class="registry-feedback" role="status" aria-live="polite" data-state="idle"><span id="nodeRegistryMessage">Loading device records…</span><button id="nodeRetryBtn" type="button" hidden>Retry</button></div>
       </div>
     </main>
   </div>
@@ -227,7 +199,7 @@
             </svg>
           </div>
           <div>
-            <h3 id="nodeModalTitle" class="eco-primary-text text-base font-bold text-slate-900 dark:text-white leading-tight">Register AC Device</h3>
+            <h3 id="nodeModalTitle" class="eco-primary-text text-base font-bold text-slate-900 dark:text-white leading-tight">Add controller</h3>
             <p id="nodeModalSubtitle" class="text-xs font-medium text-slate-500 dark:text-gray-400 mt-0.5">Step 1 of 3: Bluetooth BLE Discovery</p>
           </div>
         </div>
@@ -265,7 +237,7 @@
               </svg>
               <span class="animate-ping absolute inline-flex h-full w-full rounded-2xl bg-teal-400 opacity-20"></span>
             </div>
-            <h4 class="eco-primary-text text-sm font-bold text-slate-900 dark:text-white">Find your AC device</h4>
+            <h4 class="eco-primary-text text-sm font-bold text-slate-900 dark:text-white">Find your AC controller</h4>
             <p class="text-xs text-slate-500 dark:text-gray-400 mt-1 max-w-sm mx-auto">Make sure your hardware controller is powered on and within Bluetooth range.</p>
           </div>
 
@@ -281,17 +253,7 @@
           <!-- Discovered Devices Container -->
           <div class="space-y-2">
             <div class="flex flex-wrap items-center justify-between gap-2">
-              <span class="text-[11px] font-bold text-slate-600 dark:text-gray-400 uppercase tracking-wider">Discovered Bluetooth Nodes</span>
-              <button type="button" id="toggleManualNodeBtn" aria-controls="manualNodeContainer" aria-expanded="false" class="registration-manual-id-button"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Enter AC Device ID</button>
-            </div>
-
-            <!-- Manual Node ID Input (Toggled) -->
-            <div id="manualNodeContainer" class="hidden p-3 rounded-xl bg-slate-50 dark:bg-black/25 border border-slate-200 dark:border-white/10 space-y-2">
-              <label for="manualNodeInput" class="block text-[10px] font-bold text-slate-500 dark:text-gray-400 uppercase tracking-wider">AC Device ID / Hardware Identifier *</label>
-              <div class="flex items-center gap-2">
-                <input type="text" id="manualNodeInput" placeholder="e.g. node-10 or device-01" class="flex-1 px-3 py-2 rounded-xl bg-white dark:bg-black/40 border border-slate-200 dark:border-white/15 text-xs text-slate-900 dark:text-white font-mono focus:outline-none focus:border-teal-500">
-                <button type="button" id="confirmManualNodeBtn" class="px-3.5 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-bold text-xs border-0 cursor-pointer transition-colors">Pair</button>
-              </div>
+              <span class="text-[11px] font-bold text-slate-600 dark:text-gray-400 uppercase tracking-wider">Nearby EcoTrack device</span>
             </div>
 
             <!-- List of discovered nodes -->
@@ -309,7 +271,7 @@
                   <span id="pairedDeviceName">AC controller</span>
                   <span id="pairedDeviceBadge" class="font-mono text-[10px] px-1.5 py-0.5 rounded bg-teal-500/20 text-teal-600 dark:text-teal-300 font-bold">--</span>
                 </div>
-                <div class="text-[10px] text-slate-500 dark:text-gray-400 font-mono" id="pairedDeviceMac">MAC: 3C:71:BF:24:A8:12 &bull; Signal: -58 dBm</div>
+                <div class="text-[10px] text-slate-500 dark:text-gray-400 font-mono" id="pairedDeviceMac">Hardware identity is read from the device.</div>
               </div>
             </div>
             <span class="text-[10px] font-bold text-emerald-600 dark:text-emerald-400 px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/30">BLE Paired</span>
@@ -350,7 +312,7 @@
                 <label class="block text-[11px] font-bold text-slate-600 dark:text-gray-400 uppercase tracking-wider">
                   Target Wi-Fi SSID <span class="text-rose-500">*</span>
                 </label>
-                <span id="wifiSignalBadge" class="text-[9px] font-bold px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">98% Strong</span>
+                <span id="wifiSignalBadge" class="text-[9px] font-bold px-1.5 py-0.5 rounded bg-slate-500/15 text-slate-600 dark:text-slate-300 border border-slate-500/20">Not scanned</span>
               </div>
               <input type="text" id="nodeFormSsid" value="" required
                 class="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-black/30 border border-slate-200 dark:border-white/15 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-teal-500 font-mono">
@@ -389,7 +351,6 @@
               class="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-black/30 border border-slate-200 dark:border-white/15 text-xs text-slate-900 dark:text-white font-mono focus:outline-none focus:border-teal-500">
             <p id="deviceIpFeedback" class="device-ip-feedback" data-state="idle" role="status" aria-live="polite" aria-atomic="true">Read the current IP from the connected device.</p>
           </div>
-          <input type="hidden" id="nodeFormStatus" value="Offline">
 
           <!-- Wi-Fi Verification Checklist Card -->
           <div class="p-3 rounded-xl bg-slate-50 dark:bg-black/30 border border-slate-200 dark:border-white/10 space-y-2">
@@ -433,13 +394,13 @@
             <p id="registrationCloudTitle" class="font-bold">Finish device setup</p>
             <p id="registrationCloudMessage">Complete the details below, then select Save &amp; Verify Device to finish setup.</p>
             <button type="button" id="reconnectRegistrationBtn" aria-busy="false" class="hidden mt-2 inline-flex items-center justify-center px-3 py-2 rounded-lg border border-current font-bold focus:outline-none focus:ring-2 focus:ring-teal-500 disabled:opacity-50">Reconnect device</button>
+            <button type="button" id="repairRegistrationCloudBtn" class="hidden ml-2 px-3 py-2 rounded-lg border border-current font-bold focus:outline-none focus:ring-2 focus:ring-teal-500">Repair cloud connection</button>
             <button type="button" id="chooseRegistrationBtn" class="hidden ml-2 px-2 py-2 underline underline-offset-2 font-semibold focus:outline-none focus:ring-2 focus:ring-teal-500 disabled:opacity-50">Choose device again</button>
           </div>
 
 
           <div id="existingWifiPanel" class="hidden space-y-2">
             <p id="existingWifiMessage" class="text-xs text-teal-700 dark:text-teal-300" role="status"></p>
-            <p id="existingCloudMessage" class="text-xs text-slate-500"></p>
             <div id="registrationCredentialsWrap" hidden>
               <label for="registrationWifiPassword" class="block text-xs font-semibold mb-1">Current Wi-Fi Password</label>
               <div class="registration-password">
@@ -457,14 +418,13 @@
           <!-- Hidden Device ID field that stores the paired node ID -->
           <input type="hidden" id="nodeFormId" readonly value="">
 
-          <input type="hidden" id="nodeFormDeviceMode" value="both">
 
-          <!-- AC Device Name -->
+          <!-- AC Controller Name -->
           <div>
             <label class="block text-[11px] font-bold text-slate-600 dark:text-gray-400 uppercase tracking-wider mb-1">
-              AC Device Name <span class="text-rose-500">*</span>
+              AC Controller Name <span class="text-rose-500">*</span>
             </label>
-            <input type="text" id="nodeFormName" maxlength="100" aria-describedby="nodeFormNameError" placeholder="e.g. AC Device 1" required
+            <input type="text" id="nodeFormName" maxlength="100" aria-describedby="nodeFormNameError" placeholder="e.g. AC Controller 1" required
               class="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-black/30 border border-slate-200 dark:border-white/15 text-xs text-slate-900 dark:text-white placeholder-slate-400 dark:placeholder-gray-500 focus:outline-none focus:border-teal-500">
           </div>
 
@@ -480,10 +440,10 @@
               <label for="nodeFormAircon" class="block text-xs mb-1">Available air conditioner *</label>
               <select id="nodeFormAircon" aria-describedby="nodeFormAirconError" class="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-black/30 border border-slate-200 dark:border-white/15 text-xs"><option value="">Select an air conditioner</option></select>
               <p id="nodeFormAirconError" class="registration-error" hidden></p>
-              <div id="registrationCustomNameWrap" class="mt-2" hidden><label for="registrationCustomName" class="block text-xs mb-1">Add custom Custom Aircon Name *</label><input id="registrationCustomName" maxlength="100" aria-describedby="registrationCustomNameError" class="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-black/30 border border-slate-200 dark:border-white/15 text-xs"><p id="registrationCustomNameError" class="registration-error" hidden></p><p class="text-xs text-slate-500 mt-1">Renames this AC profile and preserves its controller, history and schedules.</p></div>
+              <div id="registrationCustomNameWrap" class="mt-2" hidden><label for="registrationCustomName" class="block text-xs mb-1">Air conditioner name *</label><input id="registrationCustomName" maxlength="100" aria-describedby="registrationCustomNameError" class="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-black/30 border border-slate-200 dark:border-white/15 text-xs"><p id="registrationCustomNameError" class="registration-error" hidden></p><p class="text-xs text-slate-500 mt-1">Renames this AC profile and preserves its controller, history and schedules.</p></div>
             </div>
             <div id="registrationNewAc" hidden>
-              <label for="registrationAcName" class="block text-xs mb-1">Add custom Custom Aircon Name *</label>
+              <label for="registrationAcName" class="block text-xs mb-1">Air conditioner name *</label>
               <input id="registrationAcName" maxlength="64" placeholder="e.g. Office AC" aria-describedby="registrationAcNameError" class="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-black/30 border border-slate-200 dark:border-white/15 text-xs">
               <p id="registrationAcNameError" class="registration-error" hidden></p>
             </div>
@@ -518,7 +478,6 @@
               <option value="Fujidenzo">
               <option value="Sharp">
             </datalist>
-            <div id="brandChipsContainer" class="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto p-1.5 bg-slate-50 dark:bg-black/20 rounded-xl border border-slate-200 dark:border-white/10 custom-scrollbar" style="scrollbar-width: thin; scrollbar-color: rgba(20, 184, 166, 0.4) transparent;"></div>
           </div>
 
           <!-- Aircon Hardware Type & Models -->
@@ -611,6 +570,7 @@
         </div>
         <!-- FOOTER ACTIONS -->
         <div class="registration-footer pt-3 border-t border-slate-200 dark:border-white/10 flex items-center justify-between gap-3">
+          <p id="registrationSaveFeedback" class="registration-save-feedback" role="status" aria-live="polite" hidden></p>
           <button type="button" id="cancelNodeModalBtn" class="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 dark:bg-white/5 dark:hover:bg-white/10 dark:text-gray-400 dark:hover:text-white text-xs font-semibold transition-colors border-0 cursor-pointer">
             Cancel
           </button>
@@ -657,8 +617,8 @@
           </div>
           <div class="min-w-0">
             <div class="flex items-center gap-2 flex-wrap">
-              <h3 id="pingModalDeviceName" class="eco-primary-text text-base font-extrabold text-slate-900 dark:text-white tracking-tight truncate max-w-xs sm:max-w-sm">EcoTrack-Node-225</h3>
-              <span id="pingModalNodeBadge" class="font-mono text-[10px] font-bold px-2 py-0.5 rounded-md bg-teal-500/15 text-teal-600 dark:text-teal-300 border border-teal-500/20">NODE-225</span>
+              <h3 id="pingModalDeviceName" class="eco-primary-text text-base font-extrabold text-slate-900 dark:text-white tracking-tight truncate max-w-xs sm:max-w-sm">AC controller</h3>
+              <span id="pingModalNodeBadge" class="font-mono text-[10px] font-bold px-2 py-0.5 rounded-md bg-teal-500/15 text-teal-600 dark:text-teal-300 border border-teal-500/20">Not selected</span>
             </div>
             <p class="text-xs text-gray-500 dark:text-gray-400 mt-0.5 flex items-center gap-1.5">
               <span>WiFi Network Diagnostics &amp; Real-Time Probe Results</span>
@@ -682,15 +642,15 @@
             </div>
             <div class="min-w-0">
               <div id="pingStatusTitle" class="text-xs font-black uppercase tracking-wider text-emerald-700 dark:text-emerald-300 truncate">
-                Reachable via WiFi (2.4 GHz)
+                Connection not tested yet
               </div>
               <div id="pingStatusSubtitle" class="text-[11px] text-gray-600 dark:text-gray-300 truncate">
-                Bidirectional heartbeat verified &bull; IR Blaster ready for commands
+                Select Re-Test Connection to probe this device.
               </div>
             </div>
           </div>
           <span id="pingLatencyPill" class="font-mono text-xs font-bold px-2.5 py-1 rounded-full bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 flex-shrink-0">
-            28ms RTT
+            -- ms
           </span>
         </div>
 
@@ -706,8 +666,8 @@
               </svg>
             </div>
             <div>
-              <div id="pingMetricLatency" class="text-2xl font-black text-cyan-600 dark:text-cyan-400 font-mono tracking-tight">28 ms</div>
-              <div id="pingMetricLatencySub" class="text-[10px] font-semibold text-emerald-600 dark:text-emerald-400 mt-0.5 truncate">● Excellent (&lt; 50ms)</div>
+              <div id="pingMetricLatency" class="text-2xl font-black text-cyan-600 dark:text-cyan-400 font-mono tracking-tight">--</div>
+              <div id="pingMetricLatencySub" class="text-[10px] font-semibold text-slate-500 dark:text-gray-400 mt-0.5 truncate">Awaiting probe</div>
             </div>
           </div>
 
@@ -724,7 +684,7 @@
             </div>
             <div>
               <div id="pingMetricRssi" class="text-2xl font-black text-teal-600 dark:text-teal-300 font-mono tracking-tight">Not reported</div>
-              <div id="pingMetricRssiSub" class="text-[10px] font-semibold text-teal-600 dark:text-teal-400 mt-0.5 truncate">● Strong Signal</div>
+              <div id="pingMetricRssiSub" class="text-[10px] font-semibold text-slate-500 dark:text-gray-400 mt-0.5 truncate">Awaiting device report</div>
             </div>
           </div>
 
@@ -738,8 +698,8 @@
               </svg>
             </div>
             <div>
-              <div id="pingMetricPackets" class="text-2xl font-black text-emerald-600 dark:text-emerald-400 font-mono tracking-tight">100%</div>
-              <div id="pingMetricPacketsSub" class="text-[10px] font-semibold text-emerald-600 dark:text-emerald-400 mt-0.5 truncate">0% Loss (3/3)</div>
+              <div id="pingMetricPackets" class="text-2xl font-black text-emerald-600 dark:text-emerald-400 font-mono tracking-tight">--</div>
+              <div id="pingMetricPacketsSub" class="text-[10px] font-semibold text-slate-500 dark:text-gray-400 mt-0.5 truncate">Awaiting acknowledgement</div>
             </div>
           </div>
         </div>
@@ -756,11 +716,11 @@
           </div>
           <div>
             <span class="text-[9px] uppercase tracking-wider text-gray-400 font-bold block font-sans">Hardware Model</span>
-            <div id="pingDetailHw" class="font-bold text-slate-700 dark:text-gray-300 truncate">WiFi + IR Blaster</div>
+            <div id="pingDetailHw" class="font-bold text-slate-700 dark:text-gray-300 truncate">Not reported</div>
           </div>
           <div>
             <span class="text-[9px] uppercase tracking-wider text-gray-400 font-bold block font-sans">Firmware</span>
-            <div id="pingDetailFw" class="font-bold text-teal-600 dark:text-teal-400 truncate">v2.4.2-WiFi</div>
+            <div id="pingDetailFw" class="font-bold text-teal-600 dark:text-teal-400 truncate">Not reported</div>
           </div>
         </div>
 
@@ -853,6 +813,11 @@
       <span>Edit Device</span>
     </button>
 
+    <button type="button" id="contextMenuWifiBtn" class="w-full text-left px-3.5 py-2 text-xs font-semibold text-slate-700 dark:text-gray-200 hover:bg-teal-500/10 hover:text-teal-600 dark:hover:text-cyan-300 flex items-center gap-2.5 transition-colors cursor-pointer border-0 bg-transparent">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M2 8.8a16 16 0 0 1 20 0M5 12.2a11 11 0 0 1 14 0M8.5 15.5a5.5 5.5 0 0 1 7 0"/><circle cx="12" cy="19" r="1"/></svg>
+      <span>Reconfigure Wi-Fi</span>
+    </button>
+
     <!-- Ping Device Button -->
     <button type="button" id="contextMenuPingBtn" class="w-full text-left px-3.5 py-2 text-xs font-semibold text-slate-700 dark:text-gray-200 hover:bg-teal-500/10 hover:text-teal-600 dark:hover:text-cyan-300 flex items-center gap-2.5 transition-colors cursor-pointer border-0 bg-transparent">
       <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" class="text-teal-500 flex-shrink-0">
@@ -884,7 +849,7 @@
           </div>
           <div>
             <div class="flex items-center gap-2 flex-wrap">
-              <h3 id="viewModalTitle" class="eco-primary-text text-base font-bold text-slate-900 dark:text-white">AC Device Details</h3>
+              <h3 id="viewModalTitle" class="eco-primary-text text-base font-bold text-slate-900 dark:text-white">AC Controller Details</h3>
               <span id="viewModalNodeBadge" class="font-mono text-[10px] font-bold px-2 py-0.5 rounded bg-teal-500/15 text-teal-700 dark:text-cyan-400">node-10</span>
             </div>
             <p id="viewModalSubtitle" class="text-xs text-gray-500 dark:text-gray-400 font-medium mt-0.5">Comprehensive controller specifications, bindings &amp; status</p>
@@ -921,7 +886,7 @@
         <div class="controller-details-grid">
           <div class="controller-details-card p-3.5 rounded-xl bg-slate-50 dark:bg-black/20 border border-slate-200 dark:border-white/10 space-y-2">
             <span class="text-[10px] font-bold uppercase tracking-wider text-teal-700 dark:text-cyan-400 block">Hardware &amp; Firmware</span>
-            <div class="text-xs controller-details-row"><span class="text-gray-500">Model:</span> <span id="viewHardwareModel" class="font-semibold text-slate-800 dark:text-white">AC Controller Device (WiFi + IR)</span></div>
+            <div class="text-xs controller-details-row"><span class="text-gray-500">Model:</span> <span id="viewHardwareModel" class="font-semibold text-slate-800 dark:text-white">AC Controller (WiFi + IR)</span></div>
             <div class="text-xs controller-details-row"><span class="text-gray-500">Firmware:</span> <span id="viewFirmware" class="font-mono font-semibold text-slate-800 dark:text-white">v2.4.2-WiFi</span></div>
             <div class="text-xs controller-details-row"><span class="text-gray-500">Connection:</span> <span class="font-semibold text-slate-800 dark:text-white">WiFi / Supabase Realtime</span></div>
             <div class="text-xs controller-details-row"><span class="text-gray-500">IR Blaster:</span> <span id="viewIrRole" class="font-semibold text-emerald-600 dark:text-emerald-400">Not reported</span></div>
@@ -997,7 +962,7 @@
           </div>
           <div>
             <div class="flex items-center gap-2 flex-wrap">
-              <h3 class="eco-primary-text text-base font-bold text-slate-900 dark:text-white">Edit AC Device</h3>
+              <h3 class="eco-primary-text text-base font-bold text-slate-900 dark:text-white">Edit AC Controller</h3>
               <span id="editModalNodeBadge" class="font-mono text-[10px] font-bold px-2 py-0.5 rounded bg-teal-500/15 text-teal-700 dark:text-cyan-400">node-10</span>
             </div>
             <p class="text-xs text-gray-500 dark:text-gray-400 mt-0.5">Modify display name, deployment location, brand, and aircon type</p>
@@ -1009,6 +974,7 @@
       <!-- Form Body -->
       <form id="editNodeForm" class="p-5 overflow-y-auto space-y-4 custom-scrollbar">
         <input type="hidden" id="editNodeIdHidden">
+        <p id="editNodeError" role="alert" class="registration-error" hidden></p>
 
         <!-- Display Name -->
         <div>
@@ -1102,10 +1068,10 @@
 
       <!-- Title & Subtitle -->
       <h3 class="eco-primary-text text-xl font-extrabold text-slate-900 dark:text-white tracking-tight mb-1">
-        Delete AC Device?
+        Delete AC Controller?
       </h3>
       <p class="text-xs text-gray-500 dark:text-gray-400 mb-4">
-        This action will permanently remove this wireless hardware controller and unbind any assigned AC profile.
+        Remove this controller from EcoTrack. Assigned AC profiles will be unlinked and retained.
       </p>
 
       <!-- Details Summary Card -->
@@ -1115,7 +1081,7 @@
           <span id="delModalNodeId" class="font-mono font-bold text-rose-600 dark:text-rose-400">—</span>
         </div>
         <div class="flex items-center justify-between text-xs">
-          <span class="text-gray-500 dark:text-gray-400 font-medium">Device Name:</span>
+          <span class="text-gray-500 dark:text-gray-400 font-medium">Controller Name:</span>
           <span id="delModalNodeName" class="font-bold text-gray-800 dark:text-gray-100 truncate max-w-[200px]">—</span>
         </div>
         <div class="flex items-center justify-between text-xs">
@@ -1130,8 +1096,10 @@
 
       <!-- Warning explanation -->
       <p class="text-[11px] text-rose-600 dark:text-rose-400/90 my-4 leading-relaxed font-medium">
-        Warning: Associated automated schedules, IR mappings, and active control connections will be immediately disconnected.
+        This device will no longer receive commands. Assign another controller to resume control of its air conditioners.
       </p>
+
+      <p id="deleteNodeError" role="alert" class="registration-error" hidden></p>
 
       <!-- Action Buttons -->
       <div class="flex items-center gap-3 w-full">
@@ -1170,32 +1138,80 @@
       const registrationUi = window.EcoTrackControllerRegistration;
       let registrationCheck = null, registrationBluetoothLive = false, registrationDraftTouched = false;
       let registrationCheckRevision = 0, registrationAircons = [];
-      function needsCloudCredentials() { return registrationCheck?.state === 'refresh'; }
+      let registrationResumeRevision = 0;
+      let registrationStatusTimer = null;
+      let registrationRepairRequested = false;
+      function stopRegistrationStatusCheck() {
+        if (registrationStatusTimer !== null) clearTimeout(registrationStatusTimer);
+        registrationStatusTimer = null;
+      }
+      function scheduleRegistrationStatusCheck() {
+        stopRegistrationStatusCheck();
+        if (registrationSaving || !registrationBluetoothLive || !confirmedWifiReady() || registrationCheck?.state !== 'waiting' ||
+            registrationCloudState !== 'waiting' || modal.classList.contains('hidden')) return;
+        const session = registrationSessionVersion, revision = registrationCheckRevision, nodeId = selectedBleDevice?.nodeId;
+        const current = () => session === registrationSessionVersion && revision === registrationCheckRevision &&
+          nodeId === selectedBleDevice?.nodeId && !modal.classList.contains('hidden') &&
+          registrationBluetoothLive && registrationCheck?.state === 'waiting' && registrationCloudState === 'waiting';
+        registrationStatusTimer = setTimeout(async () => {
+          registrationStatusTimer = null;
+          if (!current() || registrationSaving) return;
+          if (registrationReconnecting || remoteCapture.register.busy) { scheduleRegistrationStatusCheck(); return; }
+          try {
+            const info = selectedBleDevice?.info;
+            if (!current() || !info || info.device_id !== nodeId || registrationSaving || registrationReconnecting) return;
+            await refreshRegistrationStatus(info, false, false, true);
+          } catch (error) {
+            if (current()) { reportRegistrationFailure(error); updateRegistrationSave(); }
+          }
+        }, 2000);
+      }
+      function needsCloudCredentials() { return registrationCheck?.state === 'refresh' || registrationRepairRequested; }
       function updateRegistrationSave() {
         const result=registrationUi.validate(needsCloudCredentials());
         const button=document.getElementById('saveNodeBtn');
         button.disabled=registrationSaving || registrationReconnecting || remoteCapture.register.busy ||
-          !registrationBluetoothLive || !confirmedWifiReady() || !registrationCheck || !result.valid;
+          !registrationBluetoothLive || !confirmedWifiReady() || !registrationCheck || registrationCheck.state === 'waiting' && !registrationRepairRequested || !result.valid;
         button.classList.toggle('opacity-50',button.disabled);
+        const reason = registrationSaving ? 'Saving and verifying the device…'
+          : registrationReconnecting ? 'Checking the device connection…'
+          : remoteCapture.register.busy ? 'Wait for remote detection to finish.'
+          : !registrationBluetoothLive ? 'Reconnect the device through Bluetooth to continue.'
+          : !confirmedWifiReady() ? 'Verify the device Wi-Fi connection to continue.'
+          : !registrationCheck ? 'Checking cloud registration…'
+          : !result.valid ? Object.values(result.errors).join(' ')
+          : registrationCheck.state === 'waiting' && !registrationRepairRequested ? registrationCheck.message || 'Waiting for a fresh cloud heartbeat.' : '';
+        const feedback = document.getElementById('registrationSaveFeedback');
+        if (feedback) {
+          feedback.textContent = reason;
+          feedback.hidden = currentModalStep !== 3 || !button.disabled;
+          button.setAttribute('aria-describedby', 'registrationSaveFeedback');
+        }
+        button.title = button.disabled ? reason : '';
+        updateRegistrationRecoveryAction();
       }
-      async function refreshRegistrationStatus(info, restore = false) {
+      async function refreshRegistrationStatus(info, restore = false, refreshChoices = true, cloudOnly = false) {
+        stopRegistrationStatusCheck();
         const session=registrationSessionVersion, revision=++registrationCheckRevision;
         const current=()=>session===registrationSessionVersion && revision===registrationCheckRevision &&
           info.device_id===selectedBleDevice?.nodeId && !modal.classList.contains('hidden');
         registrationCheck=null;updateRegistrationSave();
         try {
-          const result=await window.EcoTrackHardwareCloud.registrationStatus(info);
+          const result=await window.EcoTrackHardwareCloud.registrationStatus(info, {cloudOnly});
           if(!current())return;
           registrationCheck=result;
-          if(result.node) registrationUi.setDeviceMode(result.node.device_mode || 'controller',result.node.sensor_config || {});
-          await loadRegistrationAirconChoices(result);
+          if (result.state === 'reuse') registrationRepairRequested = false;
+          if (refreshChoices) await loadRegistrationAirconChoices(result);
           if(!current())return;
           if(restore && result.node && !registrationDraftTouched) {
             document.getElementById('nodeFormName').value=result.node.name;
             const ac=result.aircon;
             document.getElementById('nodeFormBrand').value=(ac?.brand || result.node.brand || '').replace(/^Unspecified$/,'');
             registrationUi.setType(ac?.aircon_type || result.node.aircon_type || 'Split Type (Inverter)');
-            if(ac?.id) {document.getElementById('nodeFormAircon').value=ac.id;registrationUi.chooseMode('existing');}
+            if(ac?.id && registrationAircons.some(profile=>profile.id===ac.id)) {
+              document.getElementById('nodeFormAircon').value=ac.id;
+              registrationUi.chooseMode('existing');
+            }
             const room=_cachedRooms.find(r=>r.id===(ac?.room_id || result.node.room_id));
             const floor=_cachedFloors.find(f=>f.id===room?.floor_id);
             window.EcoTrackControllerLocations.bind('nodeForm',
@@ -1203,8 +1219,8 @@
               {room_id:room?.id || null,floor_id:floor?.id || null,building_id:floor?.building_id || room?.building_id || null},updateConfigSummary);
             updateConfigSummary();
           }
-          setRegistrationCloudStatus(result.state==='reuse' ? 'connected' : result.state==='refresh' ? 'pending' : 'waiting');
-          refreshExistingWifiPanel();updateRegistrationSave();
+          setRegistrationCloudStatus(result.state==='reuse' ? 'connected' : result.state==='refresh' ? 'pending' : 'waiting', result.message);
+          refreshExistingWifiPanel();updateRegistrationSave();scheduleRegistrationStatusCheck();
         } catch(error) {
           if(current()) {registrationCheck=null;reportRegistrationFailure(error);updateRegistrationSave();}
         }
@@ -1218,19 +1234,25 @@
         button.classList.toggle('hidden', !(bluetoothIssue || needsCheck || registrationReconnecting));
         button.disabled = registrationSaving || registrationReconnecting;
         button.setAttribute('aria-busy', String(registrationReconnecting));
-        button.textContent = registrationReconnecting ? 'Checking connection…' : bluetoothIssue ? 'Reconnect device' : 'Check connection again';
+        button.textContent = registrationReconnecting ? 'Checking connection…' : registrationCloudState === 'bluetooth_request' ? 'Retry Bluetooth check' : bluetoothIssue ? 'Reconnect device' : 'Check connection again';
+        const repair = document.getElementById('repairRegistrationCloudBtn');
+        if (repair) {
+          repair.classList.toggle('hidden', !registrationBluetoothLive || !confirmedWifiReady() || registrationCheck?.state !== 'waiting' || registrationRepairRequested);
+          repair.disabled = registrationSaving || registrationReconnecting || remoteCapture.register.busy;
+        }
       }
 
       function setRegistrationCloudStatus(state, message) {
         registrationCloudState = state;
+        if (state !== 'waiting') stopRegistrationStatusCheck();
         const view = {
           pending: { title: 'Finish device setup', badge: 'Setup not saved', color: 'neutral', message: 'Complete the details below, then select Save & Verify Device to finish setup.' },
           connected: { title: 'Device connection verified', badge: 'Connection verified', color: 'teal', message: 'Review the details below, then select Save & Verify Device to save the AC assignment.' },
-          waiting: { title: 'Waiting for device confirmation', badge: 'Confirmation pending', color: 'amber', message: 'Keep the device powered on and connected to Wi-Fi, then select Check connection again.' },
+          waiting: { title: 'Waiting for device confirmation', badge: 'Confirmation pending', color: 'amber', message: 'EcoTrack checks cloud confirmation automatically once Wi-Fi is ready. Keep the device powered on and connected to Wi-Fi and the internet.' },
           verifying: { title: 'Saving and verifying device…', badge: 'Saving setup…', color: 'amber', message: 'Keep the device powered on while EcoTrack saves the details and confirms its connection.' },
           verified: { title: 'Setup complete', badge: 'Registered', color: 'teal', message: 'The device and its AC assignment have been saved and verified.' },
           bluetooth: { title: 'Reconnect required', badge: 'Bluetooth disconnected', color: 'rose', message: 'Reconnect the same device to check its connection. Your entries are preserved.' },
-          bluetooth_request: { title: 'Bluetooth: Request failed', badge: 'Bluetooth needs retry', color: 'amber', message: 'The Bluetooth link is connected, but the setup request failed. Select Reconnect device to check its setup characteristics again.' },
+          bluetooth_request: { title: 'Bluetooth check needs retry', badge: 'Bluetooth link connected', color: 'amber', message: 'The Bluetooth link is connected, but its last request did not complete. Select Retry Bluetooth check. Your entries are preserved.' },
           reconnecting: { title: 'Checking device connection…', badge: 'Checking connection…', color: 'amber', message: 'Keep the device powered on and nearby. Your details will be kept.' },
           failed: { title: 'Setup incomplete', badge: 'Setup incomplete', color: 'rose', message: 'Cloud setup could not be completed. Check the connection and try Save & Verify Device again.' }
         }[state];
@@ -1313,7 +1335,6 @@
             status.textContent = `IR protocol ${result.protocol} captured. The custom aircon name and manufacturer stay unchanged.`;
             if (kind === 'register') {
               document.getElementById('selectedBrandDisplay').textContent = state.brand || 'Not specified';
-              renderBrandChips(state.brand);
               updateConfigSummary();
             }
           } else status.textContent = result.message;
@@ -1364,151 +1385,131 @@
         }
       }
       function renderRegisteredNodes() {
+        const registry = window.EcoTrackDeviceRegistry;
         const mode = window.EcoTrackMode?.mode || 'controller';
         const nodes = NodeService.getNodes().filter(node => {
           const role = node.device_mode || 'controller';
           return mode === 'both' || role === 'both' || role === mode;
         });
         const aircons = AirconProfileManager.getAll();
-        const attachedTo = node => aircons.filter(ac =>
-          ac.node_id === node.node_id || (node.db_id && ac.controller_node_id === node.db_id) ||
-          (node.monitor_aircon_id && (ac.aircon_id || ac.id) === node.monitor_aircon_id));
+        const attachedTo = node => registry.attached(node, aircons);
+        const count = state => nodes.filter(node => registry.status(node) === state).length;
+        document.getElementById('nodeKpiTotal').textContent = nodes.length;
+        document.getElementById('nodeKpiConnected').textContent = count('online');
+        document.getElementById('nodeKpiOffline').textContent = count('offline');
+        document.getElementById('nodeKpiOther').textContent = count('sleeping') + ' sleeping · ' + count('unknown') + ' unknown';
+        document.getElementById('nodeKpiAircons').textContent = new Set(nodes.flatMap(node => attachedTo(node).map(ac => ac.aircon_id || ac.id || ac.device_id)).filter(Boolean)).size;
 
-        // Update KPIs
-        const total = nodes.length;
-        const connected = nodes.filter(n => String(n.status || '').toLowerCase() === 'connected' || String(n.status || '').toLowerCase() === 'online').length;
-        document.getElementById('nodeKpiTotal').textContent = total;
-        document.getElementById('nodeKpiConnected').textContent = connected;
-        document.getElementById('nodeKpiOffline').textContent = total - connected;
-        document.getElementById('nodeKpiAircons').textContent = new Set(nodes.flatMap(node => attachedTo(node).map(ac => ac.aircon_id || ac.id))).size;
+        const query = document.getElementById('nodeSearch').value;
+        const filter = document.getElementById('nodeStatusFilter').value;
+        const filtered = nodes.filter(node => registry.matches(node, aircons, query, filter));
+        const totalPages = Math.max(1, Math.ceil(filtered.length / NODE_PAGE_SIZE));
+        nodeCurrentPage = Math.max(1, Math.min(nodeCurrentPage, totalPages));
+        const start = (nodeCurrentPage - 1) * NODE_PAGE_SIZE;
+        const items = filtered.slice(start, start + NODE_PAGE_SIZE);
+        document.getElementById('nodePageInfo').textContent = filtered.length
+          ? 'Showing ' + (start + 1) + '–' + (start + items.length) + ' of ' + filtered.length + ' controllers' + (filtered.length !== nodes.length ? ' · ' + nodes.length + ' total' : '')
+          : 'Showing 0 of ' + nodes.length + ' controllers';
+        document.getElementById('nodePaginationPages').textContent = 'Page ' + nodeCurrentPage + ' of ' + totalPages;
+        document.getElementById('nodePrevBtn').disabled = nodeCurrentPage <= 1;
+        document.getElementById('nodeNextBtn').disabled = nodeCurrentPage >= totalPages;
+        tableBody.setAttribute('aria-busy', 'false');
 
-        const totalNodes = nodes.length;
-        const totalPages = Math.max(1, Math.ceil(totalNodes / NODE_PAGE_SIZE));
-        if (nodeCurrentPage > totalPages) nodeCurrentPage = totalPages;
-        if (nodeCurrentPage < 1) nodeCurrentPage = 1;
-
-        const startIdx = (nodeCurrentPage - 1) * NODE_PAGE_SIZE;
-        const endIdx = Math.min(startIdx + NODE_PAGE_SIZE, totalNodes);
-        const pageItems = nodes.slice(startIdx, endIdx);
-
-        const pageInfo = document.getElementById('nodePageInfo');
-        const prevBtn = document.getElementById('nodePrevBtn');
-        const nextBtn = document.getElementById('nodeNextBtn');
-        const pagesText = document.getElementById('nodePaginationPages');
-
-        if (pageInfo) {
-          pageInfo.textContent = totalNodes === 0
-            ? 'Showing 0 of 0 AC devices'
-            : `Showing ${startIdx + 1}–${endIdx} of ${totalNodes} AC devices`;
-        }
-        if (pagesText) pagesText.textContent = `Page ${nodeCurrentPage} of ${totalPages}`;
-        if (prevBtn) prevBtn.disabled = nodeCurrentPage <= 1;
-        if (nextBtn) nextBtn.disabled = nodeCurrentPage >= totalPages;
-
-        if (!nodes || nodes.length === 0) {
-          tableBody.innerHTML = `
-            <tr>
-              <td colspan="${mode === 'controller' ? 9 : 8}" class="text-center py-12 text-slate-500 dark:text-gray-400">
-                <div class="flex flex-col items-center justify-center gap-2">
-                  <svg viewBox="0 0 24 24" width="36" height="36" fill="none" stroke="currentColor" stroke-width="1.5" class="text-slate-400 dark:text-gray-500">
-                    <rect x="4" y="4" width="16" height="16" rx="2" />
-                    <rect x="9" y="9" width="6" height="6" />
-                  </svg>
-                  <span class="text-sm font-bold text-slate-700 dark:text-gray-300">No AC Devices Registered for This Mode</span>
-                  <span class="text-xs text-slate-500 dark:text-gray-400">Click "Register AC Device" to bind a hardware node.</span>
-                </div>
-              </td>
-            </tr>
-          `;
+        if (!items.length) {
+          const filteredOut = nodes.length > 0;
+          tableBody.innerHTML = '<tr><td colspan="' + (mode === 'controller' ? 9 : 8) + '"><div class="registry-empty">' +
+            '<svg viewBox="0 0 24 24" width="32" height="32" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M9 9h6v6H9z"/></svg>' +
+            '<h3>' + (filteredOut ? 'No matching controllers' : 'No controllers to display') + '</h3>' +
+            '<p>' + (filteredOut ? 'Try another name, network, or connection status.' : 'Register an AC controller to connect it to Wi-Fi and assign an air conditioner.') + '</p>' +
+            '<button type="button" class="registry-button" id="registryEmptyAction">' + (filteredOut ? 'Clear filters' : 'Add controller') + '</button></div></td></tr>';
+          document.getElementById('registryEmptyAction').addEventListener('click', () => {
+            if (!filteredOut) { openBtn.click(); return; }
+            document.getElementById('nodeSearch').value = '';
+            document.getElementById('nodeStatusFilter').value = 'all';
+            renderNodes();
+            document.getElementById('nodeSearch').focus();
+          });
           return;
         }
 
+        const active = document.activeElement;
+        const focusedId = active?.closest('#nodeTableBody tr')?.dataset.id;
+        const focusedAction = active?.dataset.action;
         const fragment = document.createDocumentFragment();
-
-        pageItems.forEach(n => {
-          let displayName = ecoDeviceDisplayName(n.name || n.node_id);
-          let nodeRoom = n.room_name;
-          if (displayName.includes('(Unassigned)') && nodeRoom && nodeRoom !== 'Unassigned') {
-            displayName = `${ecoDeviceDisplayName(n.node_id)} (${nodeRoom})`;
-          }
-          const isOnline = String(n.status || '').toLowerCase() === 'connected' || String(n.status || '').toLowerCase() === 'online';
-          const attached = attachedTo(n);
-          const attachedDisplay = attached.map(a => a.name).join(', ');
-          const attachedCount = attached.length;
-
-          const timeAgo = n.last_seen ? new Date(n.last_seen).toLocaleTimeString() : 'Not reported';
-          const numPart = (n.node_id || '').replace(/\D/g, '') || '1';
-          const ip = n.ip_address || 'Not reported';
-          const ssid = n.wifi_ssid || 'Not reported';
-
+        items.forEach(node => {
+          const state = registry.status(node);
+          const linked = attachedTo(node);
+          const seen = registry.lastSeen(node.last_seen);
+          const rssi = registry.signal(node.rssi);
           const row = document.createElement('tr');
-          row.className = 'hover:bg-slate-50/80 dark:hover:bg-white/5 transition-colors cursor-pointer select-none';
-          row.setAttribute('data-id', n.node_id);
-          row.title = 'Right-click for options: View Details, Edit, Delete';
-          row.addEventListener('contextmenu', (e) => {
-            e.preventDefault();
-            e.stopPropagation();
-            openNodeContextMenu(e, n.node_id);
+          row.dataset.id = node.node_id;
+          row.addEventListener('contextmenu', event => {
+            event.preventDefault();
+            openNodeContextMenu(event, node.node_id);
           });
-          row.innerHTML = `
-            <td class="py-3.5 px-4 font-mono font-bold text-teal-700 dark:text-cyan-400 text-xs">${ecoEscapeHtml(ecoDeviceIdentifier(n, aircons))}</td>
-            <td class="py-3.5 px-4">
-              <div class="font-bold text-slate-900 dark:text-white text-xs">${ecoEscapeHtml(displayName)}</div>
-              <div class="text-[11px] text-slate-500 dark:text-gray-400 mt-0.5">${(n.device_mode === 'monitoring' ? 'AC Device' : n.device_mode === 'both' ? 'AC Device' : 'AC Controller Device')}</div>
-            </td>
-            <td class="py-3.5 px-4">
-              <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold transition-all shadow-sm ${
-                isOnline ? 'node-status-online' : 'node-status-offline'
-              }">
-                <span class="w-2 h-2 rounded-full ${isOnline ? 'bg-emerald-500 dark:bg-emerald-400 animate-pulse' : 'bg-rose-500 dark:bg-rose-400'}"></span>
-                <span>${ecoEscapeHtml(n.status || 'Not reported')}</span>
-              </span>
-            </td>
-            <td class="py-3.5 px-4">
-              <div class="font-mono font-bold text-xs ${n.rssi ? 'text-teal-700 dark:text-teal-300' : 'text-slate-400 dark:text-gray-500'}">
-                ${n.rssi ? `${n.rssi} dBm` : '—'}
-              </div>
-              <span class="text-[11px] text-slate-500 dark:text-gray-400 font-medium">${isOnline ? '2.4 GHz WiFi' : 'Disconnected'}</span>
-            </td>
-            <td class="py-3.5 px-4 font-mono">
-              <div class="text-slate-900 dark:text-white text-xs font-bold font-mono">${ip}</div>
-              <span class="text-[11px] font-semibold text-teal-700 dark:text-cyan-400 font-mono">${ssid}</span>
-            </td>
-            <td class="py-3.5 px-4">
-              <div class="flex flex-col gap-0.5">
-                <span class="font-bold text-slate-900 dark:text-white text-xs">${attachedCount} unit${attachedCount !== 1 ? 's' : ''}</span>
-                <span class="text-[11px] text-slate-500 dark:text-gray-400 font-medium truncate max-w-[170px]" title="${attachedDisplay}">${attachedDisplay || 'None assigned'}</span>
-              </div>
-            </td>
-            <td data-ir-monitor-column class="py-3.5 px-4"><span class="ir-monitor-summary block text-xs text-slate-700 dark:text-slate-200 max-w-[260px]"></span></td>
-            <td class="py-3.5 px-4 text-slate-600 dark:text-gray-400 font-mono text-[11px] font-medium">${timeAgo}</td>
-            <td class="py-3.5 px-4 text-right">
-              <div class="flex items-center justify-end gap-1.5">
-                <button class="ping-btn px-3 py-1.5 rounded-xl text-xs font-bold text-white shadow-sm shadow-teal-500/20 hover:shadow-teal-500/35 hover:scale-[1.03] active:scale-[0.97] transition-all cursor-pointer border-0 flex items-center gap-1.5" style="color: #ffffff !important; background: linear-gradient(135deg, #10b981 0%, #0d9488 100%) !important;" data-id="${n.node_id}">
-                  <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="#ffffff" stroke-width="2.5" style="stroke: #ffffff !important;"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
-                  <span style="color: #ffffff !important;">Ping</span>
-                </button>
-              </div>
-            </td>
-          `;
-
-          row.querySelector('.ir-monitor-summary').textContent = controllerIrSummary(n,attached);
-          const pingBtn = row.querySelector('.ping-btn');
-          if (pingBtn) {
-            pingBtn.addEventListener('click', (e) => {
-              e.stopPropagation();
-              pingBtn.innerHTML = `<svg class="animate-spin" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="#ffffff" stroke-width="2.5" style="stroke: #ffffff !important;"><circle cx="12" cy="12" r="10" stroke-opacity="0.25"/><path d="M12 2a10 10 0 0 1 10 10"/></svg><span style="color: #ffffff !important;">Pinging...</span>`;
-              setTimeout(() => {
-                pingBtn.innerHTML = `<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="#ffffff" stroke-width="2.5" style="stroke: #ffffff !important;"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg><span style="color: #ffffff !important;">Ping</span>`;
-                openPingDiagnosticsModal(n.node_id);
-              }, 250);
-            });
-          }
-
+          const cell = (primary, secondary = '', className = '') => {
+            const td = document.createElement('td');
+            const value = document.createElement('div');
+            value.className = 'registry-primary ' + className;
+            value.textContent = primary;
+            td.appendChild(value);
+            if (secondary) {
+              const detail = document.createElement('span');
+              detail.className = 'registry-secondary';
+              detail.textContent = secondary;
+              td.appendChild(detail);
+            }
+            row.appendChild(td);
+            return td;
+          };
+          cell(ecoDeviceIdentifier(node, aircons), '', 'registry-mono');
+          cell(ecoDeviceDisplayName(node.name || node.node_id), node.room_name && node.room_name !== 'Unassigned' ? node.room_name : 'Location unassigned');
+          const statusCell = cell('');
+          const badge = document.createElement('span');
+          badge.className = 'registry-status';
+          badge.dataset.state = state;
+          badge.textContent = {online:'Connected',offline:'Offline',sleeping:'Sleeping',unknown:'Unknown'}[state];
+          statusCell.replaceChildren(badge);
+          cell(rssi === null ? 'Not reported' : rssi + ' dBm', rssi === null ? 'No signal reading' : state === 'online' ? 'Device reported' : 'Last reported', 'registry-mono');
+          cell(node.ip_address || 'Not reported', node.wifi_ssid || 'Network not reported', 'registry-mono');
+          cell(linked.length + ' unit' + (linked.length === 1 ? '' : 's'), linked.map(ac => ac.name || ac.asset_tag || ac.device_id).filter(Boolean).join(', ') || 'None assigned');
+          const ir = cell(controllerIrSummary(node, linked));
+          ir.dataset.irMonitorColumn = '';
+          ir.firstChild.classList.add('ir-monitor-summary');
+          cell(seen.label, seen.detail);
+          const actions = document.createElement('td');
+          const group = document.createElement('div');
+          group.className = 'registry-row-actions';
+          const button = (label, action, handler, className = '') => {
+            const control = document.createElement('button');
+            control.type = 'button';
+            control.className = className;
+            control.dataset.action = action;
+            control.textContent = label;
+            control.setAttribute('aria-label', label + ' ' + ecoDeviceDisplayName(node.name || node.node_id));
+            control.addEventListener('click', handler);
+            group.appendChild(control);
+            return control;
+          };
+          button('Details', 'details', () => openViewNodeModal(node.node_id));
+          button('Ping', 'ping', () => openPingDiagnosticsModal(node.node_id), 'ping-btn');
+          const more = button('⋯', 'more', event => {
+            event.stopPropagation();
+            const box = more.getBoundingClientRect();
+            openNodeContextMenu({clientX:box.right, clientY:box.bottom + 4}, node.node_id);
+            ctxViewBtn?.focus();
+          }, 'registry-more');
+          more.setAttribute('aria-label', 'More actions for ' + ecoDeviceDisplayName(node.name || node.node_id));
+          more.setAttribute('aria-haspopup', 'true');
+          actions.appendChild(group);
+          row.appendChild(actions);
           fragment.appendChild(row);
         });
-
         tableBody.replaceChildren(fragment);
+        if (focusedId && focusedAction && !active.isConnected) {
+          const row = [...tableBody.rows].find(row => row.dataset.id === focusedId);
+          row?.querySelector('[data-action="' + focusedAction + '"]')?.focus({preventScroll:true});
+        }
       }
 
       // ==========================================
@@ -1622,7 +1623,6 @@
         document.getElementById('nodeFormPassword').required=!reuse && currentModalStep===2;
         document.getElementById('existingWifiMessage').textContent=reuse
           ? (registrationBluetoothLive ? 'device Connected · ' : 'Last verified · ') + 'Wi-Fi: ' + existingWifiInfo.wifi_ssid + ' · IP: ' + existingWifiInfo.ip_address : '';
-        document.getElementById('existingCloudMessage').textContent='';
       }
       function acceptExistingWifi(info, advance = false) {
         if (!hasConnectedWifi(info)) return false;
@@ -1641,6 +1641,7 @@
         setConnectionCheck('chkWifi', 'success', `device confirmed its existing Wi-Fi connection: ${info.wifi_ssid}`);
         refreshExistingWifiPanel();
         if (advance) setNodeModalStep(3);
+        scheduleRegistrationStatusCheck();
         return true;
       }
       function isRegistrationBluetoothError(error) {
@@ -1678,11 +1679,22 @@
         refreshExistingWifiPanel();
         return info;
       }
+      function requestRegistrationCloudRepair() {
+        if (registrationSaving || registrationReconnecting || remoteCapture.register.busy || !registrationBluetoothLive ||
+            !confirmedWifiReady() || registrationCheck?.state !== 'waiting') return;
+        stopRegistrationStatusCheck(); registrationCheckRevision++;
+        registrationRepairRequested = true;
+        setRegistrationCloudStatus('pending', 'Enter the current Wi-Fi password and complete the AC details. Save & Verify Device will resend the cloud settings over Bluetooth, then wait for the device to confirm its connection.');
+        refreshExistingWifiPanel(); updateRegistrationSave();
+        if (!document.getElementById('registrationCredentialsWrap').hidden) document.getElementById('registrationWifiPassword').focus();
+      }
+      document.getElementById('repairRegistrationCloudBtn')?.addEventListener('click', requestRegistrationCloudRepair);
       async function reconnectRegistrationController(chooseDevice = false) {
         if (registrationSaving || registrationReconnecting || remoteCapture.register.busy) return;
         const nodeId = selectedBleDevice?.nodeId;
         if (!nodeId) { setNodeModalStep(1); return; }
         const session = registrationSessionVersion;
+        const cloudOnly = !chooseDevice && registrationCloudState === 'waiting';
         const button = document.getElementById('reconnectRegistrationBtn');
         const current = () => session === registrationSessionVersion && nodeId === selectedBleDevice?.nodeId && !modal.classList.contains('hidden');
         registrationReconnecting = true;
@@ -1692,12 +1704,14 @@
         setRegistrationCloudStatus('reconnecting');
         refreshExistingWifiPanel();
         try {
+          if (cloudOnly) { await refreshRegistrationStatus(selectedBleDevice.info, false, false, true); return; }
           // Reuse the known device; opening the picker is an explicit separate action.
           const info = chooseDevice
-            ? await window.EcoTrackHardwareCloud.connect(nodeId)
+            ? await window.EcoTrackHardwareCloud.connect(nodeId, {forcePicker:true})
             : await window.EcoTrackHardwareCloud.reconnect(nodeId);
           if (!current()) return;
           if (info.device_id !== nodeId) throw Object.assign(new Error('Reconnect the selected device. The Bluetooth device does not match this controller.'), { code: 'BLE_DEVICE_MISMATCH' });
+          registrationBluetoothLive = true;
           selectedBleDevice.info = info;
           applyControllerInfo(info);
           const previousSsid = document.getElementById('nodeFormSsid').value.trim();
@@ -1720,6 +1734,7 @@
         } finally {
           if (current()) {
             registrationReconnecting = false;
+            if (!registrationBluetoothLive) setRegistrationCloudStatus('bluetooth');
             updateRegistrationRecoveryAction();
             document.getElementById('chooseRegistrationBtn').disabled = false;
             document.getElementById('saveNodeBtn').disabled = remoteCapture.register.busy;
@@ -1731,8 +1746,9 @@
       document.getElementById('reconnectRegistrationBtn')?.addEventListener('click', () => reconnectRegistrationController());
       document.getElementById('chooseRegistrationBtn')?.addEventListener('click', () => reconnectRegistrationController(true));
       window.addEventListener?.('ecotrack:bluetooth-disconnected', event => {
-        if (modal.classList.contains('hidden') || event.detail?.device_id !== selectedBleDevice?.nodeId || registrationSaving || registrationReconnecting) return;
-        registrationBluetoothLive=false;
+        if (modal.classList.contains('hidden') || event.detail?.device_id !== selectedBleDevice?.nodeId) return;
+        registrationBluetoothLive=false;registrationCheckRevision++;
+        if (registrationSaving || registrationReconnecting) { updateRegistrationSave(); return; }
         updateRegistrationSave();
         setRegistrationCloudStatus('bluetooth');
         setConnectionCheck('chkBle', 'error', 'Bluetooth disconnected. Reconnect the same device to continue.');
@@ -1740,40 +1756,35 @@
       });
 
       async function resumeControllerSetup(session) {
-        const button = document.getElementById('scanBleBtn');
-        const label = document.getElementById('scanBleLabel');
-        if (button) button.disabled = true;
-        if (label) label.textContent = 'Checking previously connected device...';
-        let timer;
+        const revision = ++registrationResumeRevision;
         try {
-          const info = await Promise.race([
-            window.EcoTrackHardwareCloud.resume(),
-            new Promise(resolve => { timer = setTimeout(() => resolve(null), 8000); })
-          ]);
-          if (session !== registrationSessionVersion || modal.classList.contains('hidden') || !info) return;
-          discoveredBleDevices = [{ id: info.bluetooth_name || info.device_id, nodeId: info.device_id, mac: info.mac_address || 'Not reported',
-            rssi: info.rssi ?? null, status: 'Bluetooth connected', ip: info.ip_address || '', info }];
+          const info = await window.EcoTrackHardwareCloud.resume();
+          if (session !== registrationSessionVersion || revision !== registrationResumeRevision || isBleScanning || modal.classList.contains('hidden') || !info) return;
+          discoveredBleDevices = [{id:info.bluetooth_name || info.device_id,nodeId:info.device_id,
+            macAddress:info.mac_address || null,rssi:info.rssi ?? null,status:'Bluetooth connected',
+            ip:info.ip_address || '',info}];
           selectBleDevice(discoveredBleDevices[0]);
         } catch (_) {
-          // No previous authorization or no device reply: keep the normal Bluetooth picker.
-        } finally {
-          clearTimeout(timer);
-          if (session === registrationSessionVersion) {
-            if (button) button.disabled = false;
-            if (label) label.textContent = 'Connect Nearby device';
-          }
+          // Saved-device recovery is optional and never disables manual connection.
         }
       }
 
       async function scanForBleDevices() {
+        const session = registrationSessionVersion;
+        registrationResumeRevision++;
         try {
           const info = await window.EcoTrackHardwareCloud.connect();
-          discoveredBleDevices = [{ id: info.device_id, nodeId: info.device_id, mac: info.mac_address || 'Not reported',
-            rssi: info.rssi ?? null, status: 'Bluetooth connected', ip: info.ip_address || '', info }];
+          if (session !== registrationSessionVersion || modal.classList.contains('hidden')) return false;
+          discoveredBleDevices = [{ id: info.device_id, nodeId: info.device_id,
+            macAddress: info.mac_address || null, rssi: info.rssi ?? null, status: 'Bluetooth connected',
+            ip: info.ip_address || '', info }];
           selectBleDevice(discoveredBleDevices[0]);
+          return true;
         } catch (error) {
+          if (session !== registrationSessionVersion || modal.classList.contains('hidden')) return false;
           discoveredBleDevices = [];
-          window.EcoToast?.show(error.message, 'error');
+          window.EcoToast?.show(error.message, error.selection_cancelled ? 'info' : 'error');
+          return false;
         }
       }
 
@@ -1784,7 +1795,7 @@
         if (discoveredBleDevices.length === 0) {
           container.innerHTML = `
             <div class="p-4 text-center text-xs text-slate-400 dark:text-gray-500 bg-slate-50 dark:bg-black/20 rounded-xl border border-dashed border-slate-200 dark:border-white/10">
-              No Bluetooth devices discovered yet. Click "Connect Nearby device" to scan, or use "Enter AC Device ID" below.
+              No Bluetooth device connected yet. Click "Connect Nearby device" to choose the controller and read its identity.
             </div>
           `;
           return;
@@ -1812,11 +1823,11 @@
               <div class="min-w-0 flex-1">
                 <div class="text-xs font-bold text-slate-900 dark:text-white truncate">${ecoEscapeHtml(ecoDeviceDisplayName(device.id))}</div>
                 <div class="text-[10px] text-slate-500 dark:text-gray-400 font-mono mt-0.5 flex items-center gap-2 flex-wrap">
-                  <span class="px-1.5 py-0.2 rounded bg-teal-500/15 text-teal-700 dark:text-teal-300 font-bold">${device.nodeId}</span>
+                  <span class="px-1.5 py-0.2 rounded bg-teal-500/15 text-teal-700 dark:text-teal-300 font-bold">${ecoEscapeHtml(device.nodeId)}</span>
                   <span class="text-slate-300 dark:text-white/20">&bull;</span>
-                  <span class="${signalColor} font-semibold">${Number.isFinite(device.rssi) ? device.rssi + ' dBm' : 'Signal not reported'}</span>
+                  <span class="${signalColor} font-semibold">${Number.isFinite(device.rssi) ? 'Wi-Fi ' + device.rssi + ' dBm' : 'Wi-Fi signal not reported'}</span>
                   <span class="text-slate-300 dark:text-white/20">&bull;</span>
-                  <span class="truncate max-w-[120px]">${device.mac}</span>
+                  <span class="truncate max-w-[140px]">${ecoEscapeHtml(device.macAddress || 'MAC not reported')}</span>
                 </div>
               </div>
             </div>
@@ -1836,7 +1847,6 @@
       function selectBleDevice(device) {
         resetDeviceIpFeedback();
         resetConnectionDiagnostics();
-        resetRemoteDetection('register');
         const previousId = selectedBleDevice?.nodeId;
         selectedBleDevice = device;
         registrationBluetoothLive=!!device.info;
@@ -1870,7 +1880,10 @@
         if (banner) banner.classList.remove('hidden');
         if (bannerName) bannerName.textContent = ecoDeviceDisplayName(device.id);
         if (bannerBadge) bannerBadge.textContent = device.nodeId;
-        if (bannerMac) bannerMac.textContent = `Hardware ID: ${device.nodeId}${Number.isFinite(device.rssi) ? ' | Signal: ' + device.rssi + ' dBm' : ''}`;
+        if (bannerMac) {
+          // The MAC comes from the sketch; never print a stand-in address.
+          bannerMac.textContent = `Hardware ID: ${device.nodeId}${device.macAddress ? ' • MAC: ' + device.macAddress : ' • MAC not reported'}`;
+        }
 
         // Update step 3 badges
         const step3Node = document.getElementById('step3NodeBadge');
@@ -1898,52 +1911,17 @@
           isBleScanning = true;
           scanBleBtn.disabled = true;
           if (scanBleIcon) scanBleIcon.classList.add('animate-spin');
-          if (scanBleLabel) scanBleLabel.textContent = 'Scanning for Nearby BLE Nodes...';
+          if (scanBleLabel) scanBleLabel.textContent = 'Connecting to device…';
 
-          // Minimum animation for feedback
-          await Promise.all([
-            scanForBleDevices(),
-            new Promise(r => setTimeout(r, 650))
-          ]);
+          const connected = await scanForBleDevices();
 
           isBleScanning = false;
           scanBleBtn.disabled = false;
           if (scanBleIcon) scanBleIcon.classList.remove('animate-spin');
           if (scanBleLabel) scanBleLabel.textContent = 'Connect Nearby device';
           renderDiscoveredBleNodes();
-          if (discoveredBleDevices.length > 0) {
-            if (window.EcoToast) window.EcoToast.show(`Discovered ${discoveredBleDevices.length} nearby Bluetooth AC Controller node(s).`, 'info');
-          } else {
-            if (window.EcoToast) window.EcoToast.show('No compatible device connected. Check Bluetooth and install the cloud receiver sketch.', 'warning');
-          }
-        });
-      }
-
-      const toggleManualBtn = document.getElementById('toggleManualNodeBtn');
-      const manualContainer = document.getElementById('manualNodeContainer');
-      const manualInput = document.getElementById('manualNodeInput');
-      const confirmManualBtn = document.getElementById('confirmManualNodeBtn');
-
-      if (toggleManualBtn && manualContainer) {
-        toggleManualBtn.addEventListener('click', () => {
-          manualContainer.classList.toggle('hidden');
-          toggleManualBtn.setAttribute('aria-expanded', String(!manualContainer.classList.contains('hidden')));
-          if (!manualContainer.classList.contains('hidden') && manualInput) {
-            manualInput.focus();
-          }
-        });
-      }
-
-      function handleManualPairing() {
-        window.EcoToast?.show('Use Connect Nearby device to read its real identity and provision Wi-Fi securely.', 'warning');
-      }
-
-      if (confirmManualBtn) confirmManualBtn.addEventListener('click', handleManualPairing);
-      if (manualInput) {
-        manualInput.addEventListener('keydown', (e) => {
-          if (e.key === 'Enter') {
-            e.preventDefault();
-            handleManualPairing();
+          if (connected && discoveredBleDevices.length > 0) {
+            window.EcoToast?.show(`Connected to ${discoveredBleDevices[0].nodeId} over Bluetooth.`, 'info');
           }
         });
       }
@@ -1971,9 +1949,10 @@
           }
         }
 
-        // 2. Secondary fallback: Local backend service (/api/wifi/scan)
+        // 2. Secondary fallback: the desktop backend, on its configured port.
         try {
-          const res = await fetch('http://localhost:5000/api/wifi/scan', { cache: 'no-store' });
+          const backend = window.ECOTRACK_CONFIG?.backendUrl || window.electron?.env?.BACKEND_URL || 'http://localhost:5000';
+          const res = await fetch(new URL('/api/wifi/scan', backend), { cache: 'no-store' });
           if (res.ok) {
             const data = await res.json();
             if (data && data.success && Array.isArray(data.networks) && data.networks.length > 0) {
@@ -2027,6 +2006,8 @@
         container.innerHTML = '';
         scannedWifiNetworks.forEach(net => {
           const isSelected = selectedWifiSsid === net.ssid;
+          const netSsid = ecoEscapeHtml(net.ssid || '');
+          const netSecurity = ecoEscapeHtml(net.security || 'WPA2');
           const card = document.createElement('div');
           card.className = `p-2.5 rounded-xl border transition-all duration-150 cursor-pointer flex items-center justify-between gap-3 group ${
             isSelected
@@ -2055,7 +2036,7 @@
 
               <div class="min-w-0 flex-1">
                 <div class="text-xs font-bold flex items-center gap-1.5 flex-wrap">
-                  <span class="truncate max-w-[170px] sm:max-w-[210px] text-slate-900 dark:text-white" title="${net.ssid}">${net.ssid}</span>
+                  <span class="truncate max-w-[170px] sm:max-w-[210px] text-slate-900 dark:text-white" title="${netSsid}">${netSsid}</span>
                   ${
                     net.isRecommended
                       ? '<span class="inline-flex items-center gap-1 text-[9px] font-extrabold px-2 py-0.2 rounded-full bg-emerald-500/20 text-emerald-600 dark:text-emerald-300 border border-emerald-500/30 shadow-xs"><svg width="9" height="9" viewBox="0 0 24 24" fill="currentColor"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg> Strongest</span>'
@@ -2065,15 +2046,15 @@
                 <div class="text-[10px] text-slate-500 dark:text-gray-400 font-mono mt-0.5 flex items-center gap-2 flex-wrap">
                   <span class="${signalColor} font-semibold flex items-center gap-1">
                     <span class="w-1.5 h-1.5 rounded-full ${isHighSignal ? 'bg-emerald-500' : isMidSignal ? 'bg-teal-500' : 'bg-amber-500'}"></span>
-                    ${net.quality}% (${net.rssi} dBm)
+                    ${ecoEscapeHtml(String(net.quality ?? '—'))}% (${ecoEscapeHtml(String(net.rssi ?? '—'))} dBm)
                   </span>
                   <span class="text-slate-300 dark:text-white/20">&bull;</span>
-                  <span class="px-1.5 py-0.2 rounded bg-slate-100 dark:bg-white/5 border border-slate-200 dark:border-white/10 text-[9px] text-slate-600 dark:text-slate-300">Ch ${net.channel}</span>
+                  <span class="px-1.5 py-0.2 rounded bg-slate-100 dark:bg-white/5 border border-slate-200 dark:border-white/10 text-[9px] text-slate-600 dark:text-slate-300">Ch ${ecoEscapeHtml(String(net.channel ?? '—'))}</span>
                   <span class="text-slate-300 dark:text-white/20">&bull;</span>
                   ${
                     isOpenSecurity
                       ? '<span class="inline-flex items-center gap-1 text-amber-500 dark:text-amber-400 font-medium text-[9px]"><svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 9.9-1"/></svg> Open</span>'
-                      : `<span class="inline-flex items-center gap-1 text-slate-500 dark:text-slate-400 text-[9px]"><svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg> ${net.security || 'WPA2'}</span>`
+                      : `<span class="inline-flex items-center gap-1 text-slate-500 dark:text-slate-400 text-[9px]"><svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg> ${netSecurity}</span>`
                   }
                 </div>
               </div>
@@ -2111,7 +2092,9 @@
         }
 
         renderScannedWifiNetworks();
+        refreshExistingWifiPanel();
         updateConfigSummary();
+        updateNextButtonState();
         if (window.EcoToast) window.EcoToast.show(`Selected Wi-Fi: ${net.ssid} (${net.quality}% signal)`, 'info');
       }
 
@@ -2419,40 +2402,12 @@
           {buildings:_cachedBuildings,floors:_cachedFloors,rooms:_cachedRooms}, {}, updateConfigSummary);
       }
 
-      function renderBrandChips(selectedBrand) {
-        const container = document.getElementById('brandChipsContainer');
-        if (!container) return;
-        container.innerHTML = '';
-        POPULAR_AC_BRANDS.forEach(brand => {
-          const isSel = brand.toLowerCase() === (selectedBrand || '').toLowerCase();
-          const btn = document.createElement('button');
-          btn.type = 'button';
-          btn.className = `px-2 py-0.5 rounded-lg text-[10px] font-semibold transition-all border cursor-pointer ${
-            isSel
-              ? 'bg-teal-600 text-white border-teal-500 shadow-sm'
-              : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-gray-300 border-slate-200 dark:border-white/10 hover:border-teal-500/50'
-          }`;
-          btn.textContent = brand;
-          btn.addEventListener('click', () => {
-            selectManualBrand('register', brand);
-            const input = document.getElementById('nodeFormBrand');
-            if (input) input.value = brand;
-            const disp = document.getElementById('selectedBrandDisplay');
-            if (disp) disp.textContent = brand;
-            renderBrandChips(brand);
-            updateConfigSummary();
-          });
-          container.appendChild(btn);
-        });
-      }
-
       const nodeFormBrandInput = document.getElementById('nodeFormBrand');
       if (nodeFormBrandInput) {
         nodeFormBrandInput.addEventListener('input', () => {
           const val = nodeFormBrandInput.value.trim();
           const disp = document.getElementById('selectedBrandDisplay');
           if (disp) disp.textContent = val || 'Not specified';
-          renderBrandChips(val);
           updateConfigSummary();
         });
       }
@@ -2494,7 +2449,7 @@
         if (sumBrandType) sumBrandType.textContent = `${effectiveBrand} • ${type}`;
         if (sumRoom) sumRoom.textContent = `${bldText} • ${flrText} • ${rmText}`;
         // Form metadata and the local Wi-Fi status cannot imply a verified cloud connection.
-        if (registrationCloudState === 'pending') setRegistrationCloudStatus('pending');
+        if (registrationCloudState === 'pending' && !registrationRepairRequested) setRegistrationCloudStatus('pending');
       }
 
       // Manage state and restrictions for Next buttons and Stepper Tabs
@@ -2548,7 +2503,7 @@
           const idVal = document.getElementById('nodeFormId')?.value.trim();
           if (!idVal || !selectedBleDevice?.info || selectedBleDevice.nodeId !== idVal) {
             if (window.EcoToast) {
-              window.EcoToast.show('Bluetooth discovery required: Please search for and pair with an AC device via Bluetooth first before Wi-Fi setup.', 'warning');
+              window.EcoToast.show('Bluetooth discovery required: Please search for and pair with an AC controller via Bluetooth first before Wi-Fi setup.', 'warning');
             }
             const scanBtn = document.getElementById('scanBleBtn');
             if (scanBtn) {
@@ -2567,6 +2522,10 @@
         }
 
         currentModalStep = step;
+        [stepTab1,stepTab2,stepTab3].forEach((tab,index) => {
+          if (index + 1 === step) tab.setAttribute('aria-current','step');
+          else tab.removeAttribute('aria-current');
+        });
         refreshExistingWifiPanel();
 
         // Active step visibility
@@ -2687,7 +2646,7 @@
       }
 
       // Live summary input listeners & button state listeners
-      ['nodeFormId', 'nodeFormName', 'nodeFormIp', 'nodeFormCustomBrand', 'nodeFormCustomBuilding', 'nodeFormCustomFloor', 'nodeFormCustomRoom'].forEach(id => {
+      ['nodeFormId', 'nodeFormName', 'nodeFormIp', 'nodeFormCustomBuilding', 'nodeFormCustomFloor', 'nodeFormCustomRoom'].forEach(id => {
         const el = document.getElementById(id);
         if (el) el.addEventListener('input', () => {
           updateConfigSummary();
@@ -2700,7 +2659,7 @@
           updateNextButtonState();
         });
       }
-      ['nodeFormBuilding', 'nodeFormFloor', 'nodeFormRoom', 'nodeFormAirconType', 'nodeFormStatus'].forEach(id => {
+      ['nodeFormBuilding', 'nodeFormFloor', 'nodeFormRoom', 'nodeFormAirconType'].forEach(id => {
         const el = document.getElementById(id);
         if (el) el.addEventListener('change', updateConfigSummary);
       });
@@ -2714,7 +2673,7 @@
           if(error)throw error;
           if(session!==registrationSessionVersion || deviceId!==selectedBleDevice?.nodeId)return;
           const target=registration?.node?.id, name=registration?.node?.name;
-          registrationAircons=(data || []).filter(ac=>registrationUi.fields().device_mode==='monitoring' ||
+          registrationAircons=(data || []).filter(ac=>
             (!ac.node_id || [target,deviceId,name].filter(Boolean).includes(ac.node_id)) &&
             (!ac.controller_node_id || ac.controller_node_id===target));
           registrationUi.addBrands((data || []).map(ac=>ac.brand));
@@ -2743,26 +2702,25 @@
           const room=_cachedRooms.find(r=>r.id===ac.room_id), floor=_cachedFloors.find(f=>f.id===room?.floor_id);
           window.EcoTrackControllerLocations.bind('nodeForm',
             {buildings:_cachedBuildings,floors:_cachedFloors,rooms:_cachedRooms},
-            {room_id:room?.id || null,floor_id:floor?.id || null,building_id:floor?.building_id || null},updateConfigSummary);
-          renderBrandChips(ac.brand); updateConfigSummary();updateRegistrationSave();
+            {room_id:room?.id || null,floor_id:floor?.id || null,building_id:floor?.building_id || null},updateConfigSummary); updateConfigSummary();updateRegistrationSave();
         }
       });
 
       // Modal open/close
       let registrationOpening = false;
       async function openRegistrationModal() {
+        closeNodeContextMenu();
         installationAttempt = null;
         resetRemoteDetection('register');
         setRegistrationCloudStatus('pending');
         const session = ++registrationSessionVersion;
         form.reset();
-        registrationCheck=null;registrationBluetoothLive=false;registrationDraftTouched=false;
+        registrationCheck=null;registrationBluetoothLive=false;registrationDraftTouched=false;registrationRepairRequested=false;
         registrationUi.reset();
         resetConnectionDiagnostics();
         resetDeviceIpFeedback();
         try { await loadBuildingsFloorsRooms(); await loadRegistrationAirconChoices(); }
         catch (error) { window.EcoToast?.show(error.message, 'error'); return; }
-        renderBrandChips('');
         document.getElementById('nodeFormBrand').value = '';
         document.getElementById('selectedBrandDisplay').textContent = 'Not specified';
         const customBldInput = document.getElementById('nodeFormCustomBuilding');
@@ -2784,8 +2742,6 @@
         // Reset paired hardware ID and badges
         const nodeFormIdEl = document.getElementById('nodeFormId');
         if (nodeFormIdEl) nodeFormIdEl.value = '';
-        const manualInputEl = document.getElementById('manualNodeInput');
-        if (manualInputEl) manualInputEl.value = '';
 
         const s3Node = document.getElementById('step3NodeBadge');
         const s3Ip = document.getElementById('step3IpBadge');
@@ -2826,7 +2782,6 @@
 
         document.getElementById('nodeFormHw').value = 'Not reported';
         document.getElementById('nodeFormFw').value = 'Not reported';
-        document.getElementById('nodeFormStatus').value = 'Offline';
         wifiConfirmedFor = null;
 
         // Hide paired banner
@@ -2837,7 +2792,7 @@
         updateNextButtonState();
         modal.classList.remove('hidden');
         closeBtn.setAttribute('aria-label','Close registration');closeBtn.focus();
-        await resumeControllerSetup(session);
+        void resumeControllerSetup(session);
       }
       openBtn.addEventListener('click', async () => {
         if (registrationSaving || registrationOpening) return;
@@ -2855,7 +2810,7 @@
         }
       });
 
-      function closeModal() { if (registrationSaving) return; registrationReconnecting=false;registrationSessionVersion++;registrationCheckRevision++;
+      function closeModal() { if (registrationSaving) return; registrationRepairRequested=false;stopRegistrationStatusCheck();registrationReconnecting=false;registrationSessionVersion++;registrationCheckRevision++;
         document.getElementById('nodeFormPassword').value='';document.getElementById('registrationWifiPassword').value='';
         resetConnectionDiagnostics();resetDeviceIpFeedback();resetRemoteDetection('register');modal.classList.add('hidden');openBtn.focus(); }
       closeBtn.addEventListener('click', closeModal);
@@ -2881,13 +2836,16 @@
         registrationUi.showErrors(validation.errors);
         if(!validation.valid)return;
         const node_id=document.getElementById('nodeFormId').value.trim();
-        if(!registrationBluetoothLive || !confirmedWifiReady()) {setRegistrationCloudStatus('bluetooth');return;}
+        if(!registrationBluetoothLive) {setRegistrationCloudStatus('bluetooth');return;}
+        if(!confirmedWifiReady()) {
+          setRegistrationCloudStatus('failed', 'Bluetooth is connected. Open Wi-Fi Connect and verify the controller’s Wi-Fi connection before saving. Your details are preserved.');
+          updateRegistrationSave();return;
+        }
         const wifi_ssid=document.getElementById('nodeFormSsid').value.trim(), setup={...validation.data};
         const selectedAc=registrationAircons.find(ac=>ac.id===setup.aircon_id);
         if(!setup.brand && selectedAc?.brand && selectedAc.brand!=='Unspecified')setup.brand=selectedAc.brand;
         setup.protocol_name=remoteCapture.register.protocol || selectedAc?.protocol_name || selectedAc?.protocol ||
           registrationCheck?.node?.protocol_name || 'UNKNOWN';
-        if(setup.device_mode==='monitoring')setup.protocol_name=null;
         const room=document.getElementById('nodeFormRoom').value;
         setup.room_id=room && room!=='custom' ? room : null;
         registrationSaving=true;updateRegistrationSave();setRegistrationCloudStatus('verifying');
@@ -2897,8 +2855,9 @@
           await window.EcoTrackHardwareCloud.validateAssignment(node_id,setup);
           const current=await window.EcoTrackHardwareCloud.registrationStatus(info);
           registrationCheck=current;refreshExistingWifiPanel();
-          if(current.state==='waiting')throw new Error('Waiting for the controller to connect to the cloud. Keep it awake, then reconnect.');
-          const actualValidation=registrationUi.validate(current.state==='refresh');
+          if(current.state==='waiting' && !registrationRepairRequested)throw new Error('Verification pending: Wi-Fi is connected. EcoTrack is checking cloud confirmation automatically. Keep the device powered on and connected to the internet.');
+          const repairCloud = current.state === 'waiting' && registrationRepairRequested;
+          const actualValidation=registrationUi.validate(current.state==='refresh' || repairCloud);
           if(!actualValidation.valid) {
             registrationUi.showErrors(actualValidation.errors);
             throw new Error('Enter the current Wi-Fi password to refresh cloud credentials.');
@@ -2929,7 +2888,7 @@
           setRegistrationCloudStatus('verified');registrationSaving=false;closeModal();nodeCurrentPage=1;renderNodes();
           window.EcoToast?.show('Controller registered and AC assigned. Connection verified.','success');
         } catch(error) {reportRegistrationFailure(error);}
-        finally {registrationSaving=false;updateRegistrationSave();refreshExistingWifiPanel();
+        finally {registrationSaving=false;updateRegistrationSave();refreshExistingWifiPanel();scheduleRegistrationStatusCheck();
           document.getElementById('reconnectRegistrationBtn').disabled=false;document.getElementById('chooseRegistrationBtn').disabled=false;}
       });
       registrationUi.mount(()=>{updateConfigSummary();updateRegistrationSave();});
@@ -2958,32 +2917,25 @@
       // RIGHT-CLICK CONTEXT MENU CONTROLLER
       // ==========================================
       let currentContextNodeId = null;
-      let contextMenuCloseTimer = null;
       const contextMenu = document.getElementById('nodeContextMenu');
       const ctxBadge = document.getElementById('contextMenuNodeBadge');
       const ctxName = document.getElementById('contextMenuNodeName');
       const ctxDot = document.getElementById('contextMenuStatusDot');
       const ctxViewBtn = document.getElementById('contextMenuViewBtn');
       const ctxEditBtn = document.getElementById('contextMenuEditBtn');
+      const ctxWifiBtn = document.getElementById('contextMenuWifiBtn');
       const ctxPingBtn = document.getElementById('contextMenuPingBtn');
       const ctxDeleteBtn = document.getElementById('contextMenuDeleteBtn');
 
       function closeNodeContextMenu() {
         if (!contextMenu || contextMenu.classList.contains('hidden')) return;
-        contextMenu.classList.add('opacity-0', 'scale-95');
-        clearTimeout(contextMenuCloseTimer);
-        contextMenuCloseTimer = setTimeout(() => {
-          contextMenu.classList.add('hidden');
-          contextMenuCloseTimer = null;
-        }, 120);
+        contextMenu.classList.add('hidden', 'opacity-0', 'scale-95');
         document.querySelectorAll('#nodeTableBody tr').forEach(r => r.classList.remove('bg-teal-500/10', 'dark:bg-teal-500/20'));
       }
 
       function openNodeContextMenu(e, nodeId) {
-        clearTimeout(contextMenuCloseTimer);
-        contextMenuCloseTimer = null;
         currentContextNodeId = nodeId;
-        const node = NodeService.getNode(nodeId) || { node_id: nodeId, name: nodeId, status: 'Connected' };
+        const node = NodeService.getNode(nodeId) || { node_id: nodeId, name: nodeId, status: 'Unknown' };
         const isOnline = (node.status || '').toLowerCase() === 'connected' || (node.status || '').toLowerCase() === 'online';
 
         if (ctxBadge) ctxBadge.textContent = ecoDeviceIdentifier(node, AirconProfileManager.getAll());
@@ -3028,7 +2980,11 @@
       window.addEventListener('scroll', closeNodeContextMenu, true);
       window.addEventListener('resize', closeNodeContextMenu);
       window.addEventListener('keydown', (e) => {
-        if (e.key === 'Escape') closeNodeContextMenu();
+        if (e.key === 'Escape' && !contextMenu.classList.contains('hidden')) {
+          closeNodeContextMenu();
+          const row = [...tableBody.rows].find(row => row.dataset.id === currentContextNodeId);
+          row?.querySelector('.registry-more')?.focus();
+        }
       });
 
       // Context menu action buttons
@@ -3047,6 +3003,13 @@
           if (id) openEditNodeModal(id);
         });
       }
+
+      ctxWifiBtn?.addEventListener('click', () => {
+        const node = NodeService.getNode(currentContextNodeId);
+        closeNodeContextMenu();
+        [...tableBody.rows].find(row => row.dataset.id === currentContextNodeId)?.querySelector('.registry-more')?.focus();
+        if (node) window.EcoTrackDeviceWifi.open(node);
+      });
 
       if (ctxPingBtn) {
         ctxPingBtn.addEventListener('click', () => {
@@ -3098,21 +3061,20 @@
           node_id: nodeId,
           name: nodeId,
           status: 'unknown',
-          hardware: 'AC Controller Device (WiFi + IR)',
-          firmware: 'v2.4.2-WiFi',
+          hardware: 'Not reported',
+          firmware: 'Not reported',
           rssi: null
         };
 
         const isOnline = (node.status || '').toLowerCase() === 'connected' || (node.status || '').toLowerCase() === 'online';
-        const numPart = (node.node_id || '').replace(/\D/g, '') || '1';
         const ip = node.ip_address || 'Not reported';
         const ssid = node.wifi_ssid || 'Not reported';
-        const hw = node.device_mode === 'monitoring' ? 'AC Device' : node.device_mode === 'both' ? 'AC Device' : 'AC Controller Device';
+        const hw = 'AC Controller';
         const fw = node.firmware || 'Not reported';
 
         // Attached aircons
         const allAircons = AirconProfileManager.getAll();
-        const attached = allAircons.filter(a => a.node_id === nodeId || (node.db_id && a.controller_node_id === node.db_id));
+        const attached = window.EcoTrackDeviceRegistry.attached(node, allAircons);
         let airconName = attached.map(a => a.name).join(', ');
 
         const bld = node.building || 'Unassigned';
@@ -3160,7 +3122,7 @@
         document.getElementById('viewLocationTag').textContent = `${rm} (${bld} • ${flr})`;
         document.getElementById('viewAirconCount').textContent = `${attached.length} unit${attached.length > 1 ? 's' : ''}`;
         document.getElementById('viewAirconName').textContent = airconName || 'None assigned';
-        document.getElementById('viewAirconType').textContent = node.aircon_type || 'Split Type (Inverter)';
+        document.getElementById('viewAirconType').textContent = node.aircon_type || 'Not specified';
         const remoteProfile = allAircons.find(ac => ac.node_id === nodeId || (node.db_id && ac.controller_node_id === node.db_id));
         document.getElementById('viewAirconBrand').textContent = node.brand || remoteProfile?.brand || 'Unspecified';
         document.getElementById('viewIrProtocol').textContent = node.protocol_name || remoteProfile?.protocol_name || remoteProfile?.protocol || 'Unavailable';
@@ -3193,12 +3155,6 @@
       const saveEditBtn = document.getElementById('saveEditNodeBtn');
       const editForm = document.getElementById('editNodeForm');
       let editSaving = false;
-      const editBldSelect = document.getElementById('editNodeBuilding');
-      const editFlrSelect = document.getElementById('editNodeFloor');
-      const editRoomSelect = document.getElementById('editNodeRoom');
-      const editCustomBldInput = document.getElementById('editNodeCustomBuilding');
-      const editCustomFlrInput = document.getElementById('editNodeCustomFloor');
-      const editCustomRoomInput = document.getElementById('editNodeCustomRoom');
 
       function closeEditNodeModal() {
         if (editSaving) return;
@@ -3221,6 +3177,7 @@
       });
 
       async function openEditNodeModal(nodeId) {
+        document.getElementById('editNodeError').hidden = true;
         if (editSaving) return;
         resetRemoteDetection('edit');
         try { await loadBuildingsFloorsRooms(); }
@@ -3230,14 +3187,14 @@
         document.getElementById('editNodeIdHidden').value = nodeId;
         document.getElementById('editModalNodeBadge').textContent = ecoDeviceIdentifier(node, AirconProfileManager.getAll());
         document.getElementById('editNodeName').value = node.name || nodeId;
-        const attachedAc=AirconProfileManager.getAll().find(ac=>ac.node_id===nodeId || ac.controller_node_id===node.db_id);
+        const attachedAc=window.EcoTrackDeviceRegistry.attached(node, AirconProfileManager.getAll())[0];
         document.getElementById('editAirconName').value=attachedAc?.name || '';
         document.getElementById('editRemoteStatus').textContent=`Saved IR protocol: ${attachedAc?.protocol_name || attachedAc?.protocol || node.protocol_name || 'Unavailable'}.`;
         document.getElementById('editAirconName').disabled=!attachedAc;
         document.getElementById('editAirconName').required=!!attachedAc;
         document.getElementById('editNodeBrand').value = node.brand || '';
         registrationUi.hideBrandPicker('editNodeBrand');
-        const editType=document.getElementById('editNodeAirconType'),savedType=node.aircon_type || 'Split Type (Inverter)';
+        const editType=document.getElementById('editNodeAirconType'),savedType=node.aircon_type || 'Not specified';
         if(!Array.from(editType.options).some(option=>option.value===savedType))editType.appendChild(new Option(savedType,savedType));
         editType.value=savedType;
         document.getElementById('editNodeIp').value = node.ip_address || '';
@@ -3263,7 +3220,7 @@
             {buildings:_cachedBuildings,floors:_cachedFloors,rooms:_cachedRooms}, window.supabaseClient || window.sb);
           const brand = document.getElementById('editNodeBrand').value.trim();
           const aircon_type = document.getElementById('editNodeAirconType').value;
-          const attachedAc=(AirconProfileManager.getAll?.() || []).find(ac=>ac.node_id===nodeId || ac.controller_node_id===node.db_id);
+          const attachedAc=window.EcoTrackDeviceRegistry.attached(node, AirconProfileManager.getAll())[0];
           const protocol = remoteCapture.edit.protocol || attachedAc?.protocol_name || attachedAc?.protocol ||
             node.protocol_name || 'UNKNOWN';
           const aircon_name=document.getElementById('editAirconName').value.trim();
@@ -3273,6 +3230,9 @@
           renderNodes();
           window.EcoToast?.show('Controller changes saved to Supabase.', 'success');
         } catch (error) {
+          document.getElementById('editNodeError').textContent = error.message || 'Controller changes were not saved.';
+          document.getElementById('editNodeError').hidden = false;
+          document.getElementById('editNodeError').scrollIntoView({block:'nearest'});
           window.EcoToast?.show(error.message || 'Controller changes were not saved.', 'error');
         } finally { editSaving = false; saveEditBtn.disabled = false; saveEditBtn.innerHTML = original; }
       }
@@ -3293,8 +3253,10 @@
       const confirmDeleteBtn = document.getElementById('confirmDeleteNodeBtn');
       const confirmDeleteBtnText = document.getElementById('confirmDeleteNodeBtnText');
       let targetDeleteNodeId = null;
+      let deletingNode = false;
 
       function closeDeleteNodeModal() {
+        if (deletingNode) return;
         if (deleteModal) deleteModal.classList.add('hidden');
         targetDeleteNodeId = null;
       }
@@ -3312,10 +3274,12 @@
       });
 
       function openDeleteNodeModal(nodeId) {
+        if (deletingNode) return;
+        document.getElementById('deleteNodeError').hidden = true;
         targetDeleteNodeId = nodeId;
         const node = NodeService.getNode(nodeId) || { node_id: nodeId, name: nodeId };
         const allAircons = AirconProfileManager.getAll();
-        const attached = allAircons.filter(a => a.node_id === nodeId || (node.db_id && a.controller_node_id === node.db_id));
+        const attached = window.EcoTrackDeviceRegistry.attached(node, allAircons);
         const attachedText = attached.length > 0
           ? `${attached.map(a => a.name || a.device_id).join(', ')} (will be unlinked)`
           : 'None';
@@ -3330,23 +3294,31 @@
 
       if (confirmDeleteBtn) {
         confirmDeleteBtn.addEventListener('click', async () => {
-          if (!targetDeleteNodeId) return;
+          if (!targetDeleteNodeId || deletingNode) return;
+          deletingNode = true;
+          cancelDeleteBtn.disabled = true;
+          document.getElementById('deleteNodeError').hidden = true;
 
           confirmDeleteBtn.disabled = true;
           if (confirmDeleteBtnText) confirmDeleteBtnText.textContent = 'Deleting...';
 
           try {
             const deletedId = targetDeleteNodeId;
-            await NodeService.deleteDevice(deletedId, { unassignLinked: true, deleteAutoGenerated: true });
+            await NodeService.deleteDevice(deletedId, { unassignLinked: true, preserveLinked: true });
+            deletingNode = false;
             closeDeleteNodeModal();
             renderNodes();
             if (window.EcoToast) {
-              window.EcoToast.show(`AC Controller Device ${deletedId} was permanently deleted.`, 'info');
+              window.EcoToast.show(`AC Controller ${deletedId} was permanently deleted.`, 'info');
             }
           } catch (err) {
+            document.getElementById('deleteNodeError').textContent = err.message || 'The device was not deleted. Try again.';
+            document.getElementById('deleteNodeError').hidden = false;
             console.error('Error deleting controller node:', err);
             if (window.EcoToast) window.EcoToast.show('Failed to delete node: ' + err.message, 'error');
           } finally {
+            deletingNode = false;
+            cancelDeleteBtn.disabled = false;
             confirmDeleteBtn.disabled = false;
             if (confirmDeleteBtnText) confirmDeleteBtnText.textContent = 'Delete Device';
           }
@@ -3399,7 +3371,8 @@
         }
       });
 
-      async function openPingDiagnosticsModal(id, isRetest = false) {
+      async function openPingDiagnosticsModal(id) {
+        if (currentPingTargetId === id && pingProbeTimer) return;
         const revision = ++pingProbeRevision;
         currentPingTargetId = id;
         if (pingProbeTimer) {
@@ -3415,7 +3388,7 @@
         set('pingModalNodeBadge', id);
         set('pingDetailIp', n.ip_address || 'Not reported'); 
         set('pingDetailSsid', n.wifi_ssid || 'Not reported');
-        set('pingDetailHw', n.device_mode === 'monitoring' ? 'AC Device' : n.device_mode === 'both' ? 'AC Device' : 'AC Controller Device');
+        set('pingDetailHw', 'AC Controller');
         set('pingDetailFw', n.firmware || 'Not reported');
         set('pingTerminalTitle', 'EcoTrack -> Supabase -> device -> acknowledgement');
         set('pingProbeTimestamp', new Date().toLocaleTimeString());
@@ -3542,14 +3515,14 @@
           if (response.ip_address) set('pingDetailIp', response.ip_address);
           if (response.firmware_version) set('pingDetailFw', response.firmware_version);
 
-          CentralLogService.log({ 
+          try { CentralLogService.log({
             device_id: 'SYSTEM', 
             node_id: id, 
             module: 'CONTROLLER', 
             event: 'CLOUD_PING', 
             result: 'SUCCESS', 
             details: `Device acknowledged in ${response.round_trip_ms} ms through Supabase.` 
-          });
+          }); } catch (logError) { console.warn('Could not save ping diagnostics:', logError); }
 
           // Immediately update node & aircon statuses and re-render the devices list
           NodeService.updateDevicePingStatus(id, { ...response, success: true });
@@ -3590,26 +3563,28 @@
             latencyPill.textContent = 'NO REPLY';
           }
 
-          setHtml('pingMetricLatency', '<span class="text-2xl font-black text-rose-600 dark:text-rose-400 font-mono tracking-tight">Timeout</span>');
-          set('pingMetricLatencySub', 'No reply from controller');
+          set('pingMetricLatency', error.code === 'DEVICE_SLEEPING' ? 'Sleeping' : error.code === 'ACK_TIMEOUT' ? 'No reply' : 'Unavailable');
+          set('pingMetricLatencySub', 'Connection could not be verified');
 
           setHtml('pingMetricRssi', '<span class="text-2xl font-black text-gray-400 font-mono tracking-tight">--</span>');
           set('pingMetricRssiSub', 'Not reported');
 
           setHtml('pingMetricPackets', '<span class="text-2xl font-black text-rose-600 dark:text-rose-400 font-mono tracking-tight">Not received</span>');
-          set('pingMetricPacketsSub', 'Probe timed out');
+          set('pingMetricPacketsSub', 'No verified acknowledgement');
 
           set('pingTerminalOutput', error.message || 'Error executing ping request.');
 
           // Immediately update node status to Offline/Sleeping and re-render the devices list
-          NodeService.updateDevicePingStatus(id, { success: false, sleeping: error.code === 'DEVICE_SLEEPING', error: error.message });
+          if (['ACK_TIMEOUT','EXPIRED','DEVICE_SLEEPING'].includes(error.code)) {
+            NodeService.updateDevicePingStatus(id, { success: false, sleeping: error.code === 'DEVICE_SLEEPING', error: error.message });
+          }
           renderNodes();
         }
       }
 
       if (retestPingBtn) retestPingBtn.addEventListener('click', async () => {
         if (!currentPingTargetId || retestPingBtn.disabled) return;
-        await openPingDiagnosticsModal(currentPingTargetId, true);
+        await openPingDiagnosticsModal(currentPingTargetId);
       });
 
       // Copy Diagnostics Button
@@ -3621,7 +3596,7 @@
           const rssi = document.getElementById('pingMetricRssi').textContent;
           const textToCopy = `EcoTrack Device Ping Diagnostics:\nTarget: ${deviceName}\nLatency: ${latency}\nSignal: ${rssi}\n\n${terminalText}`;
 
-          navigator.clipboard.writeText(textToCopy).then(() => {
+          Promise.resolve().then(() => navigator.clipboard.writeText(textToCopy)).then(() => {
             const label = document.getElementById('copyPingLabel');
             const originalText = label.textContent;
             label.textContent = 'Copied to Clipboard!';
@@ -3633,83 +3608,71 @@
             }
           }).catch(() => {
             const label = document.getElementById('copyPingLabel');
-            label.textContent = 'Diagnostics Copied!';
+            label.textContent = 'Copy failed — try again';
             setTimeout(() => { label.textContent = 'Copy Diagnostic Summary'; }, 2000);
           });
         });
       }
 
-      // Data fetching via EcoDataBus with Stale-While-Revalidate caching
-      let hasRenderedInitial = false;
+      // Registry updates come from the shared service; re-reading a local cache is not a cloud refresh.
       let refreshDebounceTimer = null;
-
-      async function loadNodesWithSWR(forceRefresh = false) {
-        if (window.EcoDataBus) {
-          const hasExistingRows = tableBody.querySelector('tr[data-id]');
-          if (!window.EcoDataBus.getCached('nodes') && !hasExistingRows && window.EcoTrackSkeletons) {
-            window.EcoTrackSkeletons.renderTableSkeleton(tableBody, { rows: 5, cols: 8, colWidths: ['w-24', 'w-36', 'w-24', 'w-24', 'w-28', 'w-20', 'w-20', 'w-24'] });
-          }
-
-          await window.EcoDataBus.query('nodes', async () => {
-            return {
-              nodes: NodeService.getNodes(),
-              aircons: AirconProfileManager.getAll()
-            };
-          }, { forceRefresh });
-        } else {
+      let registryRefreshPending = false;
+      function setRegistryFeedback(state = {}) {
+        const output = document.getElementById('nodeRegistryFeedback');
+        const busy = state.status === 'loading';
+        output.dataset.state = state.status || 'idle';
+        document.getElementById('nodeRegistryMessage').textContent = busy ? 'Refreshing device records…'
+          : state.status === 'error' ? 'Could not refresh devices. Saved records remain visible. ' + (state.message || '')
+          : state.status === 'ready' ? 'Device records refreshed at ' + new Date(state.updatedAt).toLocaleTimeString() + '.'
+          : 'Showing saved device records. Connection status comes from device reports.';
+        document.getElementById('nodeRefreshBtn').disabled = busy || registryRefreshPending;
+        document.getElementById('nodeRefreshBtn').setAttribute('aria-busy', String(busy));
+        document.getElementById('nodeRetryBtn').hidden = state.status !== 'error';
+      }
+      async function refreshRegistry() {
+        if (registryRefreshPending) return;
+        registryRefreshPending = true;
+        let refreshFailure = null;
+        setRegistryFeedback({status:'loading'});
+        try {
+          if (!window.EcoTrackAirconSystem?.syncWithDatabase) throw new Error('Device service is unavailable.');
+          await window.EcoTrackAirconSystem.syncWithDatabase();
+        } catch (error) {
+          refreshFailure = {status:'error',message:error.message};
+        } finally {
+          registryRefreshPending = false;
+          const state = window.EcoTrackAirconSystem?.getRegistrySyncState?.();
+          setRegistryFeedback(refreshFailure || state);
           renderNodes();
         }
       }
-
-      // EcoDataBus event subscriber
-      if (window.EcoDataBus) {
-        window.EcoDataBus.onQuery('nodes', {
-          onStart: ({ isBackground }) => {
-            const hasExistingRows = tableBody.querySelector('tr[data-id]');
-            if (!isBackground && !hasExistingRows && window.EcoTrackSkeletons) {
-              window.EcoTrackSkeletons.renderTableSkeleton(tableBody, { rows: 5, cols: 8, colWidths: ['w-24', 'w-36', 'w-24', 'w-24', 'w-28', 'w-20', 'w-20', 'w-24'] });
-            }
-          },
-          onSuccess: () => {
-            renderNodes();
-            if (!hasRenderedInitial) {
-              hasRenderedInitial = true;
-              tableBody.classList.remove('eco-content-fade-in');
-              void tableBody.offsetWidth;
-              tableBody.classList.add('eco-content-fade-in');
-            }
-          }
-        });
-      }
-
-      const refreshNodes = (silent = true) => {
-        if (silent) {
-          if (refreshDebounceTimer) clearTimeout(refreshDebounceTimer);
-          refreshDebounceTimer = setTimeout(() => {
-            renderNodes();
-            if(currentViewingNodeId && !viewModal.classList.contains('hidden'))openViewNodeModal(currentViewingNodeId);
-          }, 50);
-          return;
-        }
-        loadNodesWithSWR(true);
+      const refreshNodes = () => {
+        clearTimeout(refreshDebounceTimer);
+        refreshDebounceTimer = setTimeout(() => {
+          renderNodes();
+          if (currentViewingNodeId && !viewModal.classList.contains('hidden')) openViewNodeModal(currentViewingNodeId);
+        }, 50);
       };
-
-      AirconEvents.on('hardware:updated', () => refreshNodes(true));
-      AirconEvents.on('node:updated', () => refreshNodes(true));
-      AirconEvents.on('aircon:updated', () => refreshNodes(true));
-      AirconEvents.on('devices:synced', () => refreshNodes(true));
+      ['hardware:updated','node:updated','aircon:updated','devices:synced'].forEach(event => AirconEvents.on(event, refreshNodes));
+      AirconEvents.on('registry:sync-state', setRegistryFeedback);
+      document.getElementById('nodeRefreshBtn').addEventListener('click', refreshRegistry);
+      document.getElementById('nodeRetryBtn').addEventListener('click', refreshRegistry);
+      document.getElementById('nodeSearch').addEventListener('input', () => { nodeCurrentPage = 1; renderNodes(); });
+      document.getElementById('nodeStatusFilter').addEventListener('change', () => { nodeCurrentPage = 1; renderNodes(); });
       window.addEventListener('workspace:changed', () => { nodeCurrentPage = 1; renderNodes(); });
-
-      // Preload facility hierarchy and load nodes
+      window.EcoTrackDeviceWifi?.mount({onConnected: () => refreshRegistry()});
+      window.EcoTrackDeviceRegistry.mountDialogs(document);
+      renderNodes();
+      setRegistryFeedback(window.EcoTrackAirconSystem?.getRegistrySyncState?.());
       loadBuildingsFloorsRooms().catch(() => {});
-      loadNodesWithSWR();
-
-      setInterval(() => { if (!document.hidden) refreshNodes(true); }, 15000);
-
-      // Trigger one-time background Supabase sync on page start
-      if (window.EcoTrackAirconSystem?.syncWithDatabase) {
-        window.EcoTrackAirconSystem.syncWithDatabase().catch(() => {});
-      }
+      refreshRegistry();
+      const registryTimer = setInterval(() => { if (!document.hidden) refreshNodes(); }, 15000);
+      window.addEventListener('beforeunload', () => {
+        clearInterval(registryTimer);
+        clearTimeout(refreshDebounceTimer);
+        clearInterval(pingProbeTimer);
+        stopRegistrationStatusCheck();
+      });
     });
   </script>
 </body>

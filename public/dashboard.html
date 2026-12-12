@@ -2,10 +2,11 @@
 <html lang="en" class="dark">
 
 <head>
+  <script src="./js/account-storage.js"></script>
   <script src="./js/app-mode.js?v=8"></script>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Control Dashboard - EcoTrack Aircon IoT</title>
+  <title>Overview - EcoTrack Aircon IoT</title>
   <script src="./vendor/tailwindcss.js"></script>
   <script>
     tailwind.config = {
@@ -26,7 +27,7 @@
   <link rel="stylesheet" href="./styles.css?v=70">
   <script src="./js/supabase.umd.js"></script>
   <script src="./js/supabase-client.js"></script>
-  <script src="./js/hardware-cloud.js?v=13"></script>
+  <script src="./js/hardware-cloud.js?v=14"></script>
   <script src="./js/page-state.js?v=1"></script>
   <script src="./js/sidebar.js?v=2"></script>
   <script src="./js/sidebar-loader.js?v=33"></script>
@@ -34,10 +35,8 @@
   <script src="./js/eco-network.js"></script>
   <script src="./js/eco-data-bus.js"></script>
   <script src="./js/skeletons.js"></script>
-  <script src="./js/aircon-system.js?v=27"></script>
+  <script src="./js/aircon-system.js?v=29"></script>
   <script src="./js/aircon-state.js?v=5"></script>
-  <link rel="stylesheet" href="./css/ac-power-history.css?v=3">
-  <script defer src="./js/ac-power-history.js?v=5"></script>
 </head>
 
 <body class="app-shell bg-gray-50 dark:bg-[#0a0f1d] text-slate-800 dark:text-slate-100 transition-colors duration-200">
@@ -58,7 +57,7 @@
             </svg>
           </div>
           <div>
-            <h1 class="eco-primary-text text-xl font-extrabold text-[#18392B] dark:text-white tracking-tight">Control Dashboard</h1>
+            <h1 class="eco-primary-text text-xl font-extrabold text-[#18392B] dark:text-white tracking-tight">Overview</h1>
             <p class="text-[11px] font-medium text-gray-500 dark:text-gray-400">Multi-unit real-time monitoring and dynamic command overview</p>
           </div>
         </div>
@@ -68,7 +67,7 @@
       <div class="flex-1 overflow-y-auto p-5 space-y-5">
         
         <!-- CONTROL KPI SUMMARY ROW -->
-        <div class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-3">
+        <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
           <div class="glass-surface-soft p-3.5 rounded-xl border border-white/5 flex flex-col">
             <span class="eco-secondary-text text-[10px] font-bold uppercase tracking-wider text-gray-400">Total Units</span>
             <span id="kpiTotalUnits" class="text-2xl font-black text-cyan-400 mt-1">—</span>
@@ -82,15 +81,15 @@
           </div>
 
           <div class="glass-surface-soft p-3.5 rounded-xl border border-white/5 flex flex-col">
-            <span class="eco-secondary-text text-[10px] font-bold uppercase tracking-wider text-teal-300">Confirmed ON</span>
+            <span class="eco-secondary-text text-[10px] font-bold uppercase tracking-wider text-teal-300">Set to ON</span>
             <span id="kpiActivePower" class="text-2xl font-black text-teal-300 mt-1">—</span>
-            <span class="text-[10px] text-teal-400/80 mt-0.5" id="kpiActivePowerCaption">Units with power ON</span>
+            <span class="text-[10px] text-teal-400/80 mt-0.5" id="kpiActivePowerCaption">Power setting</span>
           </div>
 
           <div class="glass-surface-soft p-3.5 rounded-xl border border-white/5 flex flex-col">
-            <span class="eco-secondary-text text-[10px] font-bold uppercase tracking-wider text-slate-400">Powered OFF</span>
+            <span class="eco-secondary-text text-[10px] font-bold uppercase tracking-wider text-slate-400">Set to OFF</span>
             <span id="kpiStandby" class="text-2xl font-black text-slate-300 mt-1">—</span>
-            <span class="text-[10px] text-slate-400 mt-0.5" id="kpiStandbyCaption">Units with power OFF</span>
+            <span class="text-[10px] text-slate-400 mt-0.5" id="kpiStandbyCaption">Power setting</span>
           </div>
 
           <div class="glass-surface-soft p-3.5 rounded-xl border border-white/5 flex flex-col">
@@ -99,6 +98,44 @@
             <span class="text-[10px] text-purple-300 mt-0.5">Hardware Connected</span>
           </div>
 
+        </div>
+
+        <!-- MULTI-AIRCON SIMULTANEOUS DESKTOP OVERVIEW -->
+        <div class="space-y-3">
+          <div class="flex items-center justify-between">
+            <div class="flex items-center gap-2">
+              <h2 class="eco-primary-text text-base font-bold text-white flex items-center gap-2">
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" class="text-cyan-400">
+                  <rect x="2" y="5" width="20" height="9" rx="2" />
+                  <line x1="6" y1="10.5" x2="18" y2="10.5" />
+                  <path d="M7 18c2.5-1.5 4.5-1.5 7 0" />
+                  <path d="M9 20.5c1.5-.9 2.5-.9 4 0" />
+                </svg>
+                Air Conditioners Overview
+              </h2>
+              <span class="text-xs text-gray-400 font-medium"></span>
+            </div>
+
+            <!-- FILTERS -->
+            <div class="flex items-center gap-2">
+              <button class="filter-pill active px-3 py-1 rounded-full text-xs font-semibold bg-teal-500/20 text-teal-300 border border-teal-500/40" data-filter="all">All Units</button>
+              <button class="filter-pill px-3 py-1 rounded-full text-xs font-semibold bg-white/5 text-gray-400 hover:text-white border border-transparent hover:border-white/10" data-filter="active">Set to ON</button>
+              <button class="filter-pill px-3 py-1 rounded-full text-xs font-semibold bg-white/5 text-gray-400 hover:text-white border border-transparent hover:border-white/10" data-filter="standby">Set to OFF</button>
+            </div>
+          </div>
+
+          <!-- DYNAMIC AIRCON GRID -->
+          <div id="airconCardsGrid" class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
+            <!-- Rendered dynamically by JavaScript -->
+          </div>
+        </div>
+
+        <!-- Command history and controller health -->
+        <div class="grid grid-cols-1 lg:grid-cols-2 items-start gap-4 pt-2">
+          
+          <!-- Recent command history -->
+          <details id="commandHistory" class="glass-panel min-w-0 px-4 rounded-2xl open:pb-4"><summary class="py-3 font-bold cursor-pointer">Command history</summary>
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 my-3">
           <div class="glass-surface-soft p-3.5 rounded-xl border border-white/5 flex flex-col">
             <span class="eco-secondary-text text-[10px] font-bold uppercase tracking-wider text-cyan-300">Command Requests</span>
             <span id="kpiCommandsSent" class="text-2xl font-black text-cyan-300 mt-1">—</span>
@@ -116,49 +153,13 @@
             <span id="kpiCommandsFailed" class="text-2xl font-black text-rose-400 mt-1">—</span>
             <span class="text-[10px] text-rose-400/80 mt-0.5">Command Errors</span>
           </div>
-        </div>
-
-        <!-- MULTI-AIRCON SIMULTANEOUS DESKTOP OVERVIEW -->
-        <div class="space-y-3">
-          <div class="flex items-center justify-between">
-            <div class="flex items-center gap-2">
-              <h2 class="eco-primary-text text-base font-bold text-white flex items-center gap-2">
-                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" class="text-cyan-400">
-                  <rect x="2" y="5" width="20" height="9" rx="2" />
-                  <line x1="6" y1="10.5" x2="18" y2="10.5" />
-                  <path d="M7 18c2.5-1.5 4.5-1.5 7 0" />
-                  <path d="M9 20.5c1.5-.9 2.5-.9 4 0" />
-                </svg>
-                Air Conditioners Overview
-              </h2>
-              <span class="text-xs text-gray-400 font-medium">(Simultaneous real-time status across all units)</span>
             </div>
-
-            <!-- FILTERS -->
-            <div class="flex items-center gap-2">
-              <button class="filter-pill active px-3 py-1 rounded-full text-xs font-semibold bg-teal-500/20 text-teal-300 border border-teal-500/40" data-filter="all">All Units</button>
-              <button class="filter-pill px-3 py-1 rounded-full text-xs font-semibold bg-white/5 text-gray-400 hover:text-white border border-transparent hover:border-white/10" data-filter="active">Powered ON</button>
-              <button class="filter-pill px-3 py-1 rounded-full text-xs font-semibold bg-white/5 text-gray-400 hover:text-white border border-transparent hover:border-white/10" data-filter="standby">Powered OFF</button>
-            </div>
-          </div>
-
-          <!-- DYNAMIC AIRCON GRID -->
-          <div id="airconCardsGrid" class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
-            <!-- Rendered dynamically by JavaScript -->
-          </div>
-        </div>
-
-        <!-- BOTTOM SPLIT PANELS: LIVE COMMANDS AUDIT + AC CONTROLLER DEVICES HEARTBEAT -->
-        <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 pt-2">
-          
-          <!-- LEFT: RECENT SYSTEM COMMANDS AUDIT TRAIL (7 cols) -->
-          <div class="lg:col-span-7 glass-panel p-4 rounded-2xl flex flex-col">
             <div class="flex items-center justify-between mb-3">
               <h3 class="eco-primary-text text-sm font-bold text-cyan-400 flex items-center gap-2">
                 <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2">
                   <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline>
                 </svg>
-                <span>Command & IR Audit Trail</span>
+                <span>Transmitter Audit Trail</span>
               </h3>
               <button id="openAuditModalBtn" type="button" class="text-xs font-bold text-teal-600 dark:text-teal-400 hover:text-teal-700 dark:hover:text-teal-300 hover:underline flex items-center gap-1 cursor-pointer bg-transparent border-0 transition-colors">
                 <span>View All Logs</span>
@@ -166,7 +167,7 @@
               </button>
             </div>
 
-            <div class="eco-table-frame overflow-y-auto overflow-x-hidden flex-1 max-h-64 pr-1">
+            <div class="eco-table-frame overflow-auto flex-1 max-h-64 pr-1">
               <table class="eco-data-table w-full text-left text-xs border-collapse">
                 <thead class="sticky top-0 bg-white/95 dark:bg-[#0c1328]/95 backdrop-blur-sm z-10">
                   <tr class="text-slate-400 dark:text-gray-400 border-b border-slate-200/40 dark:border-white/10 pb-2">
@@ -182,19 +183,19 @@
                 </tbody>
               </table>
             </div>
-          </div>
+          </details>
 
-          <!-- RIGHT: AC CONTROLLER DEVICES LIVE HEALTH (5 cols) -->
-          <div class="lg:col-span-5 glass-panel p-4 rounded-2xl flex flex-col">
-            <div class="flex items-center justify-between mb-3">
+          <!-- Controller health -->
+          <div class="glass-panel min-w-0 p-4 rounded-2xl flex flex-col">
+            <div class="flex flex-wrap items-center justify-between gap-3 mb-3">
               <h3 class="eco-primary-text text-sm font-bold text-teal-400 flex items-center gap-2">
                 <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2">
                   <rect x="4" y="4" width="16" height="16" rx="2" />
                   <rect x="9" y="9" width="6" height="6" />
                 </svg>
-                AC Controller Devices Health
+                AC controller health
               </h3>
-              <a href="nodes.html" class="text-xs font-medium text-teal-400 hover:underline">Manage AC Controller Devices &rarr;</a>
+              <a href="nodes.html" class="text-xs font-semibold text-teal-400 hover:underline whitespace-nowrap">Manage controllers &rarr;</a>
             </div>
 
             <div id="nodesListContainer" class="space-y-2.5 overflow-y-auto max-h-64 pr-1">
@@ -211,6 +212,15 @@
   <!-- CLIENT CONTROLLER SCRIPT -->
   <script>
     document.addEventListener('DOMContentLoaded', () => {
+      const historyPanel = document.getElementById('commandHistory');
+      historyPanel.addEventListener('toggle', () => {
+        if (!historyPanel.open) return;
+        const viewport = historyPanel.closest('.overflow-y-auto');
+        const panel = historyPanel.getBoundingClientRect();
+        const view = viewport.getBoundingClientRect();
+        const distance = Math.min(panel.bottom - view.bottom + 12, panel.top - view.top - 12);
+        if (distance > 0) viewport.scrollBy({top: distance, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'});
+      });
       const { AirconProfileManager, CapabilityEngine, CommandManager, NodeService, CentralLogService, AirconEvents } = window.EcoTrackAirconSystem;
 
       const savedView = window.EcoTrackPageState?.read() || {};
@@ -455,7 +465,7 @@
         document.getElementById('kpiOnlineUnits').textContent = onlineCount;
         document.getElementById('kpiActivePower').textContent = total && unknownPowerCount === total ? '—' : activePowerCount;
         document.getElementById('kpiStandby').textContent = total && unknownPowerCount === total ? '—' : standbyCount;
-        document.getElementById('kpiActivePowerCaption').textContent = 'Units set to ON';
+        document.getElementById('kpiActivePowerCaption').textContent = 'Power setting';
         document.getElementById('kpiStandbyCaption').textContent = 'Units set to OFF';
         document.getElementById('kpiNodesOnline').textContent = `${onlineNodesCount} / ${nodes.length}`;
         document.getElementById('kpiCommandsSent').textContent = commandsSent;
@@ -508,7 +518,7 @@
               </p>
               <a href="nodes.html" class="px-5 py-2.5 rounded-xl bg-gradient-to-r from-teal-500 to-emerald-500 hover:from-teal-400 hover:to-emerald-400 text-slate-950 font-bold text-xs shadow-lg shadow-teal-500/20 inline-flex items-center gap-2 transition-all">
                 <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-                Register AC Controller Device &rarr;
+                Register AC Controller &rarr;
               </a>
             ` : `
               <div class="w-16 h-16 rounded-2xl bg-amber-500/10 dark:bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/30 flex items-center justify-center mb-4 shadow-sm">
@@ -629,7 +639,7 @@
         // Render Command Audit Table
         renderAuditTable();
 
-        // Render AC Controller Devices List
+        // Render AC Controllers List
         const nodesContainer = document.getElementById('nodesListContainer');
         if (nodesContainer) {
           nodesContainer.innerHTML = '';
@@ -651,12 +661,12 @@
                   <line x1="1" y1="14" x2="4" y2="14"/>
                 </svg>
               </div>
-              <h4 class="eco-primary-text font-bold text-xs text-slate-800 dark:text-white mb-1">No Controller Devices</h4>
+              <h4 class="eco-primary-text font-bold text-xs text-slate-800 dark:text-white mb-1">No AC controllers</h4>
               <p class="text-[11px] text-slate-500 dark:text-gray-400 mb-3 leading-relaxed">
                 Connected controllers will appear here when they report over Wi-Fi.
               </p>
               <a href="nodes.html" class="px-3.5 py-1.5 rounded-lg bg-teal-500/15 hover:bg-teal-500/25 text-teal-600 dark:text-teal-400 border border-teal-500/30 text-[11px] font-bold inline-flex items-center gap-1.5 transition-all">
-                Setup Nodes &rarr;
+                Set up a controller &rarr;
               </a>
             `;
             nodesContainer.appendChild(emptyNodeItem);
@@ -696,7 +706,7 @@
                   </div>
                   <div class="min-w-0 flex-1">
                     <h4 class="eco-primary-text font-bold text-xs text-slate-800 dark:text-white truncate" title="${n.name}">${n.name}</h4>
-                    <p class="text-[10px] text-slate-500 dark:text-gray-400 truncate mt-0.5" title="${n.node_id} • ${n.hardware || 'AC Controller Device'} • ${ip}">${n.node_id} &bull; ${n.hardware || 'AC Controller Device (WiFi + IR)'} &bull; ${ip}</p>
+                    <p class="text-[10px] text-slate-500 dark:text-gray-400 truncate mt-0.5" title="${n.node_id} • ${n.hardware || 'AC Controller'} • ${ip}">${n.node_id} &bull; ${n.hardware || 'AC Controller (WiFi + IR)'} &bull; ${ip}</p>
                   </div>
                 </div>
                 <div class="text-right shrink-0">
@@ -1076,7 +1086,7 @@
           CentralLogService.clearCommandLogs();
         } else {
           try {
-            localStorage.setItem('ecoTrack_system_logs', JSON.stringify([]));
+            (window.EcoTrackAccountStorage || localStorage).setItem('ecoTrack_system_logs', JSON.stringify([]));
           } catch (_) {}
         }
         modalAuditCurrentPage = 1;
@@ -1219,7 +1229,7 @@
           <div>
             <div class="flex items-center gap-2">
               <h3 class="eco-primary-text text-base sm:text-lg font-black text-slate-900 dark:text-white tracking-tight">
-                Command & IR Audit Trail
+                Transmitter Audit Trail
               </h3>
               <span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-teal-500/10 text-teal-700 dark:text-teal-300 border border-teal-500/20 uppercase tracking-wider">
                 Hardware Live Log

@@ -1,9 +1,12 @@
 # Public administrator registration
 
-The desktop Register as an Administrator form accepts a username, email address, password
-and confirmation without requiring an existing administrator to sign in first.
-The user explicitly approved public signup. The Supabase registration URL is
-accessible independently of the desktop UI.
+The current onboarding flow requires email verification. See the [capstone account and audit rollout](capstone-account-rollout.md) for function deployment, templates, and staging checks.
+
+<strong>Register as an Administrator</strong> accepts a username, an email address, a
+password and confirmation, and a workspace choice. Enter a new workspace name
+or use an invitation code issued for the registration email. A campus administrator
+can create an invitation under <strong>Profile → Existing campus</strong>. Codes
+expire after 48 hours and are single-use.
 
 The renderer validates the form and invokes the existing `auth-register-admin`
 IPC channel. Electron retains its trusted local-page check and calls
@@ -16,11 +19,20 @@ to the configured Supabase project with JWT verification disabled, as on the
 previous deployment. The hosted environment supplies `SUPABASE_URL` and
 `SUPABASE_SERVICE_ROLE_KEY`; never put the service credential in renderer code.
 
-The function validates the profile, rate-limits attempts through the existing
-service-only `ecotrack_auth_attempt` counter, inserts a new administrator profile,
-and creates its Supabase Auth user. Only server-generated `app_metadata` links
-that new user to that new profile. The existing Auth trigger performs the link;
-database access policies and other management endpoints remain unchanged.
+Apply `20261204000300_administrator_workspaces.sql` from the Android repository's
+Supabase migrations before deploying this function and distributing the Windows
+build. The migration verifies that the dedicated database role has no existing
+campus data or privileged RPC access. New workspaces use that role. Joining
+the existing campus requires its invitation and confirmed email.
+
+The function validates the profile, checks the service-only
+`ecotrack_auth_attempt` counter, reserves workspace membership, then creates the
+Supabase Auth user. The Auth transaction validates the role and consumes the
+invitation when it links the reserved profile. Existing campus accounts and staff
+continue to use the current campus workflows. Independent workspaces currently
+support account verification, sign-in and administrator invitations. Location,
+staff, equipment, telemetry, maintenance and scheduling are pending workspace
+support.
 
 Limits are 10 attempts per 15-minute counter window for the forwarded IP address
 and normalized email address. Counter keys are hashes in a separate namespace
@@ -28,10 +40,10 @@ from sign-in attempts. A denied or unavailable counter stops registration before
 any new account is created. IP-based limiting depends on the hosting gateway's
 forwarded headers; email limits and database uniqueness also apply.
 
-The existing email/password credential contract is retained: server-created
-accounts can sign in with email and password immediately. Registration does not
-send a confirmation or recovery email, does not automatically sign in the new
-account, and does not replace a current session. A definite Auth rejection
+New administrators are created unconfirmed. Supabase sends a registration code,
+and successful verification enables ordinary email/password sign-in. The isolated
+verification session is revoked after use. Registration preserves the current
+desktop session. A definite Auth rejection
 removes only the just-created, still-unlinked profile. An uncertain transport
 result retains potentially committed data and asks the user to check/sign in
 before retrying.
@@ -39,11 +51,14 @@ before retrying.
 Focused checks use synthetic fixtures and do not create real accounts:
 
 ```powershell
-node --test scripts/test_admin_registration.js scripts/test_public_admin_handler.js
+node --test scripts/test_admin_registration.js scripts/test_public_admin_handler.js scripts/test_account_workspace.js
 node scripts/test_admin_registration_browser.js
 node scripts/verify_current_ui_assets.js
 npm test
 ```
+
+Run `npm run test:database` in the Android repository to test the shared
+migration, invitation rules and campus permissions with a disposable database.
 
 Browser output can be redirected with `ECOTRACK_ADMIN_TEST_OUTPUT`. Set
 `ECOTRACK_PLAYWRIGHT` and `ECOTRACK_CHROME` if those tools are not installed in the

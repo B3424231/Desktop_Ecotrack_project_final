@@ -182,7 +182,7 @@ root.EcoTrackAirconState=exports;
  * Universal Aircon IoT System â€” Core Desktop Client Engine
  * Handles Aircon Profiles, Capability Engine, Command Management,
  * Protocol Adapters, IR Learning, Control State Tracking,
- * AC Controller Device Registry, and Central Logging.
+ * AC Controller Registry, and Central Logging.
  * 
  * Provides unified interoperability across all Desktop pages.
  */
@@ -290,7 +290,6 @@ root.EcoTrackAirconState=exports;
     if (!Array.isArray(list)) return [];
     const result = [];
     const seenDeviceIds = new Set();
-    const seenNodeIds = new Set();
 
     // Prioritize formatted / user-edited / richer profiles over auto-generated AC-node-* tags
     const sorted = [...list].sort((a, b) => {
@@ -358,22 +357,22 @@ root.EcoTrackAirconState=exports;
   // ===== PURGE STALE MOCK DATA FROM PREVIOUS SESSIONS & AUTO-DEDUPLICATE =====
   // Only purge legacy demo mock data (e.g. Living Room, Master Bedroom) or outdated (node- patterns
   try {
-    const rawAircons = localStorage.getItem('ecoTrack_aircons');
+    const rawAircons = (window.EcoTrackAccountStorage || localStorage).getItem('ecoTrack_aircons');
     if (rawAircons) {
       const aircons = JSON.parse(rawAircons);
       const hasMock = Array.isArray(aircons) && aircons.some(a =>
         a && a.name && (a.name.includes('Living Room') || a.name.includes('Master Bedroom') || a.name.includes('(node-') || a.name.includes('(EcoTrack-'))
       );
       if (hasMock) {
-        localStorage.removeItem('ecoTrack_nodes');
-        localStorage.removeItem('ecoTrack_aircons');
-        localStorage.removeItem('ecoTrack_ir_commands');
+        (window.EcoTrackAccountStorage || localStorage).removeItem('ecoTrack_nodes');
+        (window.EcoTrackAccountStorage || localStorage).removeItem('ecoTrack_aircons');
+        (window.EcoTrackAccountStorage || localStorage).removeItem('ecoTrack_ir_commands');
         console.log('[AirconSystem] Purged legacy mock/outdated aircon names from localStorage.');
       } else if (Array.isArray(aircons) && aircons.length > 0) {
         // Immediate startup deduplication to prevent inflated unit counts
         const deduped = deduplicateAirconList(aircons);
         if (deduped.length !== aircons.length) {
-          localStorage.setItem('ecoTrack_aircons', JSON.stringify(deduped));
+          (window.EcoTrackAccountStorage || localStorage).setItem('ecoTrack_aircons', JSON.stringify(deduped));
           console.log(`[AirconSystem] Immediate startup deduplication: purged ${aircons.length - deduped.length} duplicate aircon entries (${aircons.length} -> ${deduped.length}).`);
         }
       }
@@ -387,6 +386,20 @@ root.EcoTrackAirconState=exports;
 
   const DEFAULT_IR_COMMANDS = [];
 
+  function linkedReceiverAircon(node, aircons) {
+    const matches = aircons.filter(ac => node.monitor_aircon_id
+      ? ac.aircon_id === node.monitor_aircon_id
+      : ac.controller_node_id === node.db_id);
+    return matches.length === 1 ? matches[0] : null;
+  }
+
+  function receiverObservation(node) {
+    const hardware = node?.cloud_state;
+    if (!node?.db_id || hardware?.node_id !== node.db_id || !hardware.device_id ||
+        hardware.capabilities?.ir_receiver !== true) return {};
+    return window.EcoTrackAirconState.remoteObservation(hardware.latest_ir, hardware.last_seen);
+  }
+
   // ===== CENTRAL LOGGING SERVICE =====
   class CentralLogService {
     static getCommandLogs(limit = 100) {
@@ -397,6 +410,39 @@ root.EcoTrackAirconState=exports;
           delivery_status: ['FAILED', 'OFFLINE'].includes(entry.result) ? 'failed' : 'unconfirmed',
           details: (entry.details || '') + ' · Historical entry; matching device receipt unavailable.'
         }).slice(0, limit);
+    }
+
+    static getIrReceptionLogs(node, airconId, assetTag, limit = 6) {
+      if (!node?.db_id || !node.node_id) return [];
+      return this.getLogs(500).filter(row => row.audit_kind === "ir_reception" &&
+        row.cloud_node_id === node.db_id && row.node_id === node.node_id &&
+        (row.aircon_id ? row.aircon_id === airconId : row.device_id === (assetTag || "Unassigned")))
+        .sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp)).slice(0, limit);
+    }
+
+    static recordIrReception(node, aircons) {
+      const observed = receiverObservation(node);
+      const frame = observed.observed_remote_frame;
+      const timestamp = observed.observed_remote_at;
+      const observedTime = Date.parse(timestamp || "");
+      if (!frame || !Number.isFinite(observedTime)) return;
+      const hardware = node.cloud_state;
+      const key = JSON.stringify([node.db_id, hardware.device_id]);
+      try {
+        const cursors = JSON.parse((window.EcoTrackAccountStorage || localStorage).getItem("ecoTrack_ir_audit_cursors") || "{}");
+        const previous = cursors[key];
+        if (previous && (previous.frame === frame || previous.observedTime > observedTime)) return;
+        if (this.getLogs(500).some(row => row.ir_receiver_key === key && row.ir_frame === frame)) return;
+        const ac = linkedReceiverAircon(node, aircons);
+        const summary = window.EcoTrackAirconState.displaySettings(observed).summary;
+        const entry = this.log({ device_id: ac?.device_id || "Unassigned", node_id: hardware.device_id,
+          module: "IR", event: "IR_RECEIVED", result: "RECEIVED",
+          details: observed.observed_remote_protocol + " · " + summary,
+          reception: { timestamp, key, frame, cloud_node_id: node.db_id, aircon_id: ac?.aircon_id || null } });
+        if (!this.getLogs(500).some(row => row.id === entry.id)) return;
+        cursors[key] = { frame, observedTime };
+        (window.EcoTrackAccountStorage || localStorage).setItem("ecoTrack_ir_audit_cursors", JSON.stringify(cursors));
+      } catch (_) { /* A local audit storage error must not block the live state. */ }
     }
 
     static getCommandStats() {
@@ -410,7 +456,7 @@ root.EcoTrackAirconState=exports;
 
     static clearCommandLogs() {
       const ids = new Set(this.getCommandLogs(500).map(row => row.id));
-      try { localStorage.setItem('ecoTrack_system_logs', JSON.stringify(this.getLogs(500).filter(row => !ids.has(row.id)))); }
+      try { (window.EcoTrackAccountStorage || localStorage).setItem('ecoTrack_system_logs', JSON.stringify(this.getLogs(500).filter(row => !ids.has(row.id)))); }
       catch (_) { return; }
       AirconEvents.emit('log:cleared');
     }
@@ -453,7 +499,7 @@ root.EcoTrackAirconState=exports;
         acknowledged_at: command.acknowledged_at || null };
       if (JSON.stringify(next) === JSON.stringify(entry)) return false;
       logs[index] = next;
-      try { localStorage.setItem('ecoTrack_system_logs', JSON.stringify(logs)); } catch (_) { return false; }
+      try { (window.EcoTrackAccountStorage || localStorage).setItem('ecoTrack_system_logs', JSON.stringify(logs)); } catch (_) { return false; }
       AirconEvents.emit('log:new', next);
       return true;
     }
@@ -499,7 +545,7 @@ root.EcoTrackAirconState=exports;
 
     static getLogs(limit = 100) {
       try {
-        const raw = localStorage.getItem('ecoTrack_system_logs');
+        const raw = (window.EcoTrackAccountStorage || localStorage).getItem('ecoTrack_system_logs');
         const logs = raw ? JSON.parse(raw) : [];
         return logs.slice(0, limit);
       } catch (_) {
@@ -509,7 +555,7 @@ root.EcoTrackAirconState=exports;
 
     static clearLogs() {
       try {
-        localStorage.setItem('ecoTrack_system_logs', JSON.stringify([]));
+        (window.EcoTrackAccountStorage || localStorage).setItem('ecoTrack_system_logs', JSON.stringify([]));
       } catch (_) {}
       if (typeof AirconEvents !== 'undefined' && typeof AirconEvents.emit === 'function') {
         AirconEvents.emit('log:cleared');
@@ -525,7 +571,7 @@ root.EcoTrackAirconState=exports;
      * @param {'SUCCESS' | 'FAILED' | 'PENDING' | 'WARNING' | 'INFO' | 'OFFLINE'} entry.result
      * @param {string} [entry.details]
      */
-    static log({ device_id, node_id, module, event, result, details, command_id, aircon_id, cloud_node_id, expires_at, delivery_status }) {
+    static log({ device_id, node_id, module, event, result, details, command_id, aircon_id, cloud_node_id, expires_at, delivery_status, reception }) {
       const entry = {
         id: 'log_' + Date.now() + '_' + Math.random().toString(36).substr(2, 5),
         timestamp: new Date().toISOString(),
@@ -538,13 +584,15 @@ root.EcoTrackAirconState=exports;
       };
       if (command_id) Object.assign(entry, { audit_kind: 'ac_command', command_id, aircon_id, cloud_node_id,
         expires_at, delivery_status, receipt_verified: false });
+      if (reception) Object.assign(entry, { audit_kind: "ir_reception", timestamp: reception.timestamp,
+        ir_receiver_key: reception.key, ir_frame: reception.frame, cloud_node_id: reception.cloud_node_id, aircon_id: reception.aircon_id });
 
       try {
-        const raw = localStorage.getItem('ecoTrack_system_logs');
+        const raw = (window.EcoTrackAccountStorage || localStorage).getItem('ecoTrack_system_logs');
         const logs = raw ? JSON.parse(raw) : [];
         logs.unshift(entry);
         if (logs.length > 500) logs.pop();
-        localStorage.setItem('ecoTrack_system_logs', JSON.stringify(logs));
+        (window.EcoTrackAccountStorage || localStorage).setItem('ecoTrack_system_logs', JSON.stringify(logs));
       } catch (err) {
         console.warn('Could not persist system log:', err);
       }
@@ -566,6 +614,9 @@ root.EcoTrackAirconState=exports;
   let databaseRealtimeClient = null;
   let databaseSyncTimer = null;
   let databaseRefreshTimer = null;
+  let hardwareAvailabilityTimer = null;
+  let hardwareStatusTimer = null;
+  let hardwareStatusRead = null;
   let scheduledReferenceRefresh = false;
 
   let registryReady = false;
@@ -617,11 +668,18 @@ root.EcoTrackAirconState=exports;
     if (!row || typeof row.node_id !== 'string' || !hardwareVersion(row) || !row.capabilities || typeof row.capabilities !== 'object') return false;
     if (!registryReady || !registeredNodeRows.has(row.node_id)) return false;
     if (row.device_id !== hardwareOverlay.get(row.node_id)?.device_id) return false;
-    lastHardwareEventAt = Date.now();
     const previous = hardwareOverlay.get(row.node_id);
-    if (hardwareVersion(previous) >= hardwareVersion(row)) return true;
-    const nodes = JSON.parse(localStorage.getItem('ecoTrack_nodes') || '[]');
-    const aircons = JSON.parse(localStorage.getItem('ecoTrack_aircons') || '[]');
+    const incomingTime = hardwareVersion(row), previousTime = hardwareVersion(previous);
+    if (incomingTime < previousTime) return true;
+    if (incomingTime === previousTime) {
+      const connection = window.EcoTrackHardwareCloud?.describe(previous);
+      if (!connection || connection === previous.connection_status) return true;
+      row = previous;
+    } else {
+      lastHardwareEventAt = Date.now();
+    }
+    const nodes = JSON.parse((window.EcoTrackAccountStorage || localStorage).getItem('ecoTrack_nodes') || '[]');
+    const aircons = JSON.parse((window.EcoTrackAccountStorage || localStorage).getItem('ecoTrack_aircons') || '[]');
     const matched = nodes.filter(node => node.db_id === row.node_id);
     if (matched.length !== 1) return false;
     const hardware = mergeHardwareState(row);
@@ -639,10 +697,45 @@ root.EcoTrackAirconState=exports;
       if (profile.controller_node_id !== row.node_id) return profile;
       const next = profileWithHardware(profile, hardware); changed.push(next); return next;
     });
-    localStorage.setItem('ecoTrack_nodes', JSON.stringify(nodes));
-    localStorage.setItem('ecoTrack_aircons', JSON.stringify(updated));
+    (window.EcoTrackAccountStorage || localStorage).setItem('ecoTrack_nodes', JSON.stringify(nodes));
+    (window.EcoTrackAccountStorage || localStorage).setItem('ecoTrack_aircons', JSON.stringify(updated));
+    CentralLogService.recordIrReception(node, updated);
     AirconEvents.emit('hardware:updated', { node_id: row.node_id, hardware, nodes: [node], aircons: changed }, broadcast);
     return true;
+  }
+  function refreshHardwareAvailability() {
+    if (!registryReady || typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+    for (const hardware of hardwareOverlay.values()) {
+      if (window.EcoTrackHardwareCloud?.describe(hardware) !== hardware.connection_status) {
+        applyHardwareUpdate(hardware, false);
+      }
+    }
+  }
+  function readHardwareStatus() {
+    const sb = window.supabaseClient || window.sb;
+    if (hardwareStatusRead?.client === sb && hardwareStatusRead.authVersion === databaseAuthVersion) return hardwareStatusRead.promise;
+    const request = {client: sb, authVersion: databaseAuthVersion, promise: null};
+    request.promise = Promise.resolve().then(() => window.EcoTrackHardwareCloud.listStatus())
+      .finally(() => { if (hardwareStatusRead === request) hardwareStatusRead = null; });
+    hardwareStatusRead = request;
+    return request.promise;
+  }
+  async function refreshHardwareStatus() {
+    if (!registryReady || !window.EcoTrackHardwareCloud || typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+    const needsRecovery = [...registeredNodeRows.keys()].some(id => {
+      const hardware = hardwareOverlay.get(id);
+      return !hardware || window.EcoTrackHardwareCloud.describe(hardware) === 'offline';
+    });
+    // One controller's realtime traffic must not hide another controller's missed heartbeat.
+    if (!needsRecovery && Date.now() - lastHardwareEventAt < 4000) return;
+    const authVersion = databaseAuthVersion, sb = window.supabaseClient || window.sb;
+    try {
+      const rows = await readHardwareStatus();
+      if (authVersion !== databaseAuthVersion || sb !== (window.supabaseClient || window.sb)) return;
+      for (const row of rows) {
+        if (registeredNodeRows.has(row.node_id) && !applyHardwareUpdate(row)) scheduleDatabaseSync();
+      }
+    } catch (error) { console.warn('[AirconSystem] Device status refresh failed:', error); }
   }
   function receiveHardwareEvent(payload) {
     const row = payload?.eventType === 'DELETE' ? null : payload?.new || payload?.payload?.row;
@@ -709,6 +802,11 @@ root.EcoTrackAirconState=exports;
     return owners.length === 1 ? node : null;
   }
 
+  let registrySyncState = {status:'idle'};
+  function reportRegistrySync(status, message = '') {
+    registrySyncState = {status,message,updatedAt:Date.now()};
+    AirconEvents.emit('registry:sync-state', registrySyncState, false);
+  }
   async function syncWithDatabase(refreshReferences = true) {
     if (isDatabaseSyncing) {
       databaseSyncPending = true;
@@ -716,10 +814,11 @@ root.EcoTrackAirconState=exports;
       return;
     }
     const sb = window.supabaseClient || window.sb;
-    if (!sb || typeof sb.from !== 'function') return;
+    if (!sb || typeof sb.from !== 'function') { reportRegistrySync('error', 'Connect to EcoTrack and try again.'); return; }
 
     try {
       isDatabaseSyncing = true;
+      reportRegistrySync('loading');
       const authVersion = databaseAuthVersion;
       const irRevision = irCodeWriteRevision;
       const readRevision = hardwareRevision;
@@ -727,23 +826,19 @@ root.EcoTrackAirconState=exports;
       if (sb.auth?.getSession) {
         const { data, error } = await sb.auth.getSession();
         if (error) throw error;
-        if (!data?.session || authVersion !== databaseAuthVersion) return;
+        if (!data?.session || authVersion !== databaseAuthVersion) { reportRegistrySync('error', 'Sign in to refresh device records.'); return; }
       }
-      const [nodesRes, [roomsRes, floorsRes, bldRes], airconsRes, codesRes] = await Promise.all([
+      const [nodesRes, [roomsRes, floorsRes, bldRes], airconsRes, codesRes, hardwareStates] = await Promise.all([
         sb.from('nodes').select('*').order('name'),
         readReferenceData(sb, refreshReferences),
         sb.from('aircons').select('*'),
-        readSharedIrCodes(sb).catch(error => ({ data: null, error }))
+        readSharedIrCodes(sb).catch(error => ({ data: null, error })),
+        window.EcoTrackHardwareCloud ? readHardwareStatus() : Promise.resolve([])
       ]);
-      if (authVersion !== databaseAuthVersion) return;
+      if (authVersion !== databaseAuthVersion) { reportRegistrySync('error', 'Your session changed. Refresh device records.'); return; }
       if (nodesRes.error || airconsRes.error) throw nodesRes.error || airconsRes.error;
       if (!Array.isArray(nodesRes.data) || !Array.isArray(airconsRes.data)) throw new Error('Unexpected device registry response');
 
-      let hardwareStates = [];
-      if (window.EcoTrackHardwareCloud) {
-        hardwareStates = await window.EcoTrackHardwareCloud.listStatus();
-      }
-      if (authVersion !== databaseAuthVersion) return;
       const hardwareByNode = new Map(hardwareStates.map(item => [item.node_id, mergeHardwareState(item, readRevision)]));
       registeredNodeRows.clear();
       for (const row of nodesRes.data) registeredNodeRows.set(row.id, row);
@@ -775,7 +870,7 @@ root.EcoTrackAirconState=exports;
         };
       });
 
-      // Map real Supabase nodes into AC Controller Devices
+      // Map real Supabase nodes into AC Controllers
       const pendingControllers = new Set(window.EcoTrackHardwareCloud?.pendingRegistrations?.() || []);
       const realNodes = sbNodes.filter(n => !pendingControllers.has(n.id) || sbAircons.some(ac => ac.controller_node_id === n.id || ac.node_id === n.id)).map((n, idx) => {
         const hardware = hardwareByNode.get(n.id);
@@ -835,7 +930,7 @@ root.EcoTrackAirconState=exports;
       // Existing cached aircons from localStorage (cleaned of any duplicates)
       let cachedAircons = [];
       try {
-        const raw = localStorage.getItem('ecoTrack_aircons');
+        const raw = (window.EcoTrackAccountStorage || localStorage).getItem('ecoTrack_aircons');
         if (raw) cachedAircons = deduplicateAirconList(JSON.parse(raw));
       } catch (_) {}
 
@@ -931,9 +1026,9 @@ root.EcoTrackAirconState=exports;
       // 4. Final deduplication guarantee
       const finalAircons = deduplicateAirconList(realAircons);
 
-      localStorage.setItem('ecoTrack_nodes', JSON.stringify(realNodes));
-      localStorage.setItem('ecoTrack_aircons', JSON.stringify(finalAircons));
-      localStorage.removeItem('ecoTrack_aircons_cache');
+      (window.EcoTrackAccountStorage || localStorage).setItem('ecoTrack_nodes', JSON.stringify(realNodes));
+      (window.EcoTrackAccountStorage || localStorage).setItem('ecoTrack_aircons', JSON.stringify(finalAircons));
+      (window.EcoTrackAccountStorage || localStorage).removeItem('ecoTrack_aircons_cache');
       if (irRevision === irCodeWriteRevision) {
         const previousCodes = JSON.stringify(sharedIrCodes);
         const previousError = irCodeStorageError?.message;
@@ -947,13 +1042,16 @@ root.EcoTrackAirconState=exports;
       }
       registryReady = true;
       lastDatabaseSnapshotAt = Date.now();
+      for (const node of realNodes) CentralLogService.recordIrReception(node, finalAircons);
 
       void CentralLogService.reconcileCommands(sb, sbAircons, () => authVersion === databaseAuthVersion);
 
       AirconEvents.emit('node:updated', realNodes);
       AirconEvents.emit('aircon:updated', finalAircons);
       AirconEvents.emit('devices:synced', { nodes: realNodes, aircons: finalAircons });
+      reportRegistrySync('ready');
     } catch (e) {
+      reportRegistrySync('error', 'Check your connection and retry.');
       console.warn('[AirconSystem] Supabase sync error:', e);
     } finally {
       isDatabaseSyncing = false;
@@ -999,6 +1097,8 @@ root.EcoTrackAirconState=exports;
           .subscribe(status => { if (status === 'SUBSCRIBED') scheduleDatabaseSync(); });
       } catch (_) {} // Postgres Changes and the polling recovery path remain available.
     }
+    if (sb && !hardwareAvailabilityTimer) hardwareAvailabilityTimer = setInterval(refreshHardwareAvailability, 1000);
+    if (sb && !hardwareStatusTimer) hardwareStatusTimer = setInterval(refreshHardwareStatus, 2000);
     if (sb && !databaseRefreshTimer) {
       databaseRefreshTimer = setInterval(() => {
         if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
@@ -1011,10 +1111,18 @@ root.EcoTrackAirconState=exports;
   // Listen for Supabase ready
   if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
     document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState !== 'hidden') scheduleDatabaseSync();
+      if (document.visibilityState !== 'hidden') {
+        refreshHardwareAvailability();
+        void refreshHardwareStatus();
+        scheduleDatabaseSync();
+      }
     });
     window.addEventListener('beforeunload', () => {
       clearInterval(databaseRefreshTimer);
+      clearInterval(hardwareAvailabilityTimer);
+      clearInterval(hardwareStatusTimer);
+      hardwareAvailabilityTimer = null;
+      hardwareStatusTimer = null;
       clearTimeout(databaseSyncTimer);
       databaseRefreshTimer = null;
       databaseSyncTimer = null;
@@ -1029,11 +1137,11 @@ root.EcoTrackAirconState=exports;
     initSupabaseRealtime();
   }
 
-  // ===== AC CONTROLLER DEVICE SERVICE =====
+  // ===== AC CONTROLLER SERVICE =====
   class ACControllerDeviceService {
     static getDevices() {
       try {
-        const raw = localStorage.getItem('ecoTrack_nodes');
+        const raw = (window.EcoTrackAccountStorage || localStorage).getItem('ecoTrack_nodes');
         if (raw) {
           const parsed = JSON.parse(raw);
           // Only purge old mock nodes with fake room names (Living/Bed, Kitchen/Dining)
@@ -1053,11 +1161,11 @@ root.EcoTrackAirconState=exports;
               }
             });
             if (modified) {
-              try { localStorage.setItem('ecoTrack_nodes', JSON.stringify(parsed)); } catch (_) {}
+              try { (window.EcoTrackAccountStorage || localStorage).setItem('ecoTrack_nodes', JSON.stringify(parsed)); } catch (_) {}
             }
             const pending = new Set(window.EcoTrackHardwareCloud?.pendingRegistrations?.() || []);
             let profiles = [];
-            try { profiles = JSON.parse(localStorage.getItem('ecoTrack_aircons') || '[]'); } catch (_) {}
+            try { profiles = JSON.parse((window.EcoTrackAccountStorage || localStorage).getItem('ecoTrack_aircons') || '[]'); } catch (_) {}
             return parsed.filter(node => !pending.has(node.db_id) || profiles.some(ac => ac.controller_node_id === node.db_id || ac.node_id === node.db_id));
           }
         }
@@ -1107,7 +1215,7 @@ root.EcoTrackAirconState=exports;
             updated.capabilities=CapabilityEngine.getCapabilities(updated);return updated;
           });
           const nodes=this.getDevices().map(n=>n.db_id===databaseId || n.node_id===current.node_id?merged:n);
-          localStorage.setItem('ecoTrack_nodes',JSON.stringify(nodes));localStorage.setItem('ecoTrack_aircons',JSON.stringify(profiles));
+          (window.EcoTrackAccountStorage || localStorage).setItem('ecoTrack_nodes',JSON.stringify(nodes));(window.EcoTrackAccountStorage || localStorage).setItem('ecoTrack_aircons',JSON.stringify(profiles));
           AirconEvents.emit('node:updated',merged);AirconEvents.emit('aircon:updated',profiles);AirconEvents.emit('devices:synced',{nodes,aircons:profiles});
           window.EcoDataBus?.invalidate('nodes');window.EcoDataBus?.invalidate('aircons');window.EcoDataBus?.invalidate('scheduler:data');
           return merged;
@@ -1134,7 +1242,7 @@ root.EcoTrackAirconState=exports;
         status: current.status, capabilities: current.capabilities, cloud_state: current.cloud_state };
       delete merged.wifi_password; delete merged.password; delete merged.device_token;
       const devices = this.getDevices().map(node => node.node_id === current.node_id || node.db_id === databaseId ? merged : node);
-      localStorage.setItem('ecoTrack_nodes', JSON.stringify(devices));
+      (window.EcoTrackAccountStorage || localStorage).setItem('ecoTrack_nodes', JSON.stringify(devices));
       window.EcoDataBus?.invalidate('nodes'); window.EcoDataBus?.invalidate('scheduler:data');
       AirconEvents.emit('node:updated', merged);
       AirconEvents.emit('devices:synced', { nodes: devices, aircons: AirconProfileManager.getAll() });
@@ -1174,7 +1282,7 @@ root.EcoTrackAirconState=exports;
         await AirconProfileManager.save({ ...ac, brand: saved.brand, model: saved.aircon_type, aircon_type: saved.aircon_type,
           protocol: saved.protocol_name, protocol_name: saved.protocol_name, capabilities: CapabilityEngine.getCapabilities(saved.protocol_name) });
       }
-      localStorage.setItem('ecoTrack_nodes', JSON.stringify(devices));
+      (window.EcoTrackAccountStorage || localStorage).setItem('ecoTrack_nodes', JSON.stringify(devices));
       AirconEvents.emit('node:updated', saved);
       AirconEvents.emit('devices:synced', { nodes: devices, aircons: AirconProfileManager.getAll() });
       window.EcoDataBus?.invalidate('nodes');
@@ -1214,10 +1322,13 @@ root.EcoTrackAirconState=exports;
       if (linkedAircons.length > 0) {
         for (const ac of linkedAircons) {
           const isAuto = isAutoGeneratedTag(ac.asset_tag, target.node_id) || isAutoGeneratedTag(ac.asset_tag, id);
-          if (isAuto || options.deleteAutoGenerated) {
-            await sb.from('aircons').delete().eq('id', ac.id);
+          if (!options.preserveLinked && (isAuto || options.deleteAutoGenerated)) {
+            const result = await sb.from('aircons').delete().eq('id', ac.id);
+            if (result.error) throw result.error;
           } else {
-            await sb.from('aircons').update({ node_id: null, controller_node_id: null, status: 'offline' }).eq('id', ac.id);
+            const result = await sb.from('aircons').update({ node_id: null, controller_node_id: null, status: 'offline' }).eq('id', ac.id).select('id,node_id,controller_node_id').single();
+            if (result.error || result.data?.id !== ac.id || result.data.node_id !== null || result.data.controller_node_id !== null)
+              throw new Error(result.error?.message || 'AC profile unlinking was not confirmed. The controller was not removed.');
           }
         }
       }
@@ -1232,20 +1343,20 @@ root.EcoTrackAirconState=exports;
         } catch (_) { window.EcoToast?.show('Device removed. Refresh local monitoring when the backend reconnects.', 'warning'); }
       }
       const devices = this.getDevices().filter(node => node.db_id !== id && node.node_id !== target.node_id && node.node_id !== node_id);
-      localStorage.setItem('ecoTrack_nodes', JSON.stringify(devices));
+      (window.EcoTrackAccountStorage || localStorage).setItem('ecoTrack_nodes', JSON.stringify(devices));
 
       if (linkedAircons.length > 0) {
         const remainingAircons = AirconProfileManager.getAll().filter(ac => {
           const matched = linkedAircons.find(l => l.id === ac.aircon_id || l.asset_tag === ac.device_id || l.id === ac.id);
           if (!matched) return true;
           const isAuto = isAutoGeneratedTag(ac.device_id, target.node_id) || isAutoGeneratedTag(ac.device_id, id);
-          if (isAuto || options.deleteAutoGenerated) return false;
+          if (!options.preserveLinked && (isAuto || options.deleteAutoGenerated)) return false;
           ac.node_id = null;
           ac.controller_node_id = null;
           ac.status = 'offline';
           return true;
         });
-        localStorage.setItem('ecoTrack_aircons', JSON.stringify(remainingAircons));
+        (window.EcoTrackAccountStorage || localStorage).setItem('ecoTrack_aircons', JSON.stringify(remainingAircons));
         AirconEvents.emit('aircons:synced', remainingAircons);
       }
 
@@ -1310,7 +1421,7 @@ root.EcoTrackAirconState=exports;
           }
         }
         devices[idx] = target;
-        try { localStorage.setItem('ecoTrack_nodes', JSON.stringify(devices)); } catch (_) {}
+        try { (window.EcoTrackAccountStorage || localStorage).setItem('ecoTrack_nodes', JSON.stringify(devices)); } catch (_) {}
       }
 
       // Propagate online/offline status to bound aircons
@@ -1323,7 +1434,7 @@ root.EcoTrackAirconState=exports;
         }
       });
       if (airconsModified) {
-        try { localStorage.setItem('ecoTrack_aircons', JSON.stringify(aircons)); } catch (_) {}
+        try { (window.EcoTrackAccountStorage || localStorage).setItem('ecoTrack_aircons', JSON.stringify(aircons)); } catch (_) {}
         AirconEvents.emit('aircons:synced', aircons);
       }
 
@@ -1419,7 +1530,7 @@ root.EcoTrackAirconState=exports;
             (role==='monitoring' ? result.node.device_mode!=='monitoring' || result.node.monitor_aircon_id!==ac?.id : ac?.node_id !== deviceData.db_id || ac?.controller_node_id !== deviceData.db_id) ||
             result.cloud_state?.device_id !== deviceData.node_id)
           throw new Error('The controller and AC relationship was not confirmed.');
-        if(role && result.node.device_mode!==role)throw new Error('The requested AC device type was not confirmed.');
+        if(role && result.node.device_mode!==role)throw new Error('The requested AC controller type was not confirmed.');
         const requestedAcName=deviceData.registration_assignment.aircon_name;
         if(requestedAcName && ac.name!==requestedAcName)throw new Error('Install supabase_aircon_names_migration.sql before saving a custom AC name.');
         Object.assign(mergedDevice, {device_mode:result.node.device_mode || 'controller',monitor_aircon_id:result.node.monitor_aircon_id,monitoring_id:result.node.monitoring_id,sensor_config:result.node.sensor_config,name:result.node.name,brand:result.node.brand,aircon_type:result.node.aircon_type,
@@ -1440,7 +1551,7 @@ root.EcoTrackAirconState=exports;
           reported_state:ac.reported_state,reported_at:ac.reported_at,
           state:index>=0?aircons[index].state:{power:null,temperature:null,mode:null,fan:null}};
         if(index>=0)aircons[index]=saved;else aircons.push(saved);
-        localStorage.setItem('ecoTrack_aircons',JSON.stringify(deduplicateAirconList(aircons)));
+        (window.EcoTrackAccountStorage || localStorage).setItem('ecoTrack_aircons',JSON.stringify(deduplicateAirconList(aircons)));
         AirconEvents.emit('aircon:saved',saved);
         AirconEvents.emit('aircons:synced',aircons);
       }
@@ -1483,7 +1594,7 @@ root.EcoTrackAirconState=exports;
       } else {
         devices.push(mergedDevice);
       }
-      localStorage.setItem('ecoTrack_nodes', JSON.stringify(devices));
+      (window.EcoTrackAccountStorage || localStorage).setItem('ecoTrack_nodes', JSON.stringify(devices));
       AirconEvents.emit('node:updated', mergedDevice);
       AirconEvents.emit('device:updated', mergedDevice);
       AirconEvents.emit('devices:synced', devices);
@@ -1514,7 +1625,7 @@ root.EcoTrackAirconState=exports;
       if (!target) throw new Error('Registered controller not found. Refresh the device list.');
       Object.assign(target, { status: 'Connected', cloud_state: cloud, last_seen: cloud.last_seen, rssi: cloud.rssi,
         ip_address: cloud.ip_address, wifi_ssid: cloud.wifi_ssid, capabilities: cloud.capabilities });
-      localStorage.setItem('ecoTrack_nodes', JSON.stringify(devices));
+      (window.EcoTrackAccountStorage || localStorage).setItem('ecoTrack_nodes', JSON.stringify(devices));
       AirconEvents.emit('node:updated', target); AirconEvents.emit('devices:synced', devices);
       return target;
     }
@@ -1533,14 +1644,14 @@ root.EcoTrackAirconState=exports;
 
     static getAll() {
       try {
-        const raw = localStorage.getItem('ecoTrack_aircons');
+        const raw = (window.EcoTrackAccountStorage || localStorage).getItem('ecoTrack_aircons');
         if (raw) {
           const list = JSON.parse(raw);
           if (Array.isArray(list) && list.length > 0) {
             // Purge stale mock aircons (Living Room, Master Bedroom, etc.)
             const isStale = list.some(a => a && a.name && (a.name.includes('Living Room') || a.name.includes('Master Bedroom')));
             if (isStale) {
-              localStorage.removeItem('ecoTrack_aircons');
+              (window.EcoTrackAccountStorage || localStorage).removeItem('ecoTrack_aircons');
               return DEFAULT_AIRCONS;
             }
 
@@ -1549,7 +1660,7 @@ root.EcoTrackAirconState=exports;
             // Automatically deduplicate any multiple instances of the same node / device ID
             const deduped = deduplicateAirconList(list);
             if (deduped.length !== list.length || modified) {
-              try { localStorage.setItem('ecoTrack_aircons', JSON.stringify(deduped)); } catch (_) {}
+              try { (window.EcoTrackAccountStorage || localStorage).setItem('ecoTrack_aircons', JSON.stringify(deduped)); } catch (_) {}
             }
             if (window.EcoTrackHardwareCloud) {
               deduped.forEach(ac => {
@@ -1564,6 +1675,31 @@ root.EcoTrackAirconState=exports;
       } catch (_) {
         return DEFAULT_AIRCONS;
       }
+    }
+
+    static getReceiverForAircon(aircon) {
+      if (!aircon?.aircon_id) return null;
+      const nodes = NodeService.getDevices();
+      const assigned = nodes.filter(node => node.monitor_aircon_id === aircon.aircon_id);
+      if (assigned.length > 1) return null;
+      const receiver = assigned[0] || resolveRegisteredAirconNode(aircon, this.getAll(), nodes);
+      return receiver?.cloud_state?.capabilities?.ir_receiver === true
+        ? { receiver, control_snapshot: receiverObservation(receiver) } : null;
+    }
+
+    static getReceiverViews() {
+      const aircons = this.getAll();
+      return NodeService.getDevices().filter(node => node.db_id &&
+        (node.device_mode === "monitoring" ||
+         (node.cloud_state?.capabilities?.ir_receiver === true && node.cloud_state.capabilities.ir_transmitter === false)))
+        .map(receiver => {
+          const ac = linkedReceiverAircon(receiver, aircons);
+          return { ...ac, device_id: "receiver:" + receiver.db_id, receiver,
+            node_id: receiver.node_id, controller_node_id: null,
+            name: ac?.name || receiver.name || receiver.node_id,
+            location: receiver.location || receiver.room_name,
+            control_snapshot: receiverObservation(receiver) };
+        });
     }
 
     static getControllable() {
@@ -1644,7 +1780,7 @@ root.EcoTrackAirconState=exports;
       if (index >= 0) aircons[index] = { ...aircons[index], ...saved };
       else aircons.push(saved);
       const finalAircons = deduplicateAirconList(aircons);
-      localStorage.setItem('ecoTrack_aircons', JSON.stringify(finalAircons));
+      (window.EcoTrackAccountStorage || localStorage).setItem('ecoTrack_aircons', JSON.stringify(finalAircons));
       CentralLogService.log({ device_id: saved.device_id, node_id: saved.node_id, module: 'CONFIG',
         event: index >= 0 ? 'AIRCON_UPDATED' : 'AIRCON_REGISTERED', result: 'SUCCESS',
         details: `${saved.name} (${saved.brand} • Protocol: ${saved.protocol_name})` });
@@ -1666,7 +1802,7 @@ root.EcoTrackAirconState=exports;
       const confirmation = await sb.from('aircons').select('id').eq('asset_tag', target.device_id).maybeSingle();
       if (confirmation.error || confirmation.data) throw new Error(confirmation.error?.message || 'Supabase did not confirm deletion.');
       const aircons = this.getAll().filter(ac => ac.device_id !== target.device_id);
-      localStorage.setItem('ecoTrack_aircons', JSON.stringify(aircons));
+      (window.EcoTrackAccountStorage || localStorage).setItem('ecoTrack_aircons', JSON.stringify(aircons));
       window.EcoDataBus?.invalidate('scheduler:data'); window.EcoDataBus?.invalidate('nodes');
       AirconEvents.emit('aircon:deleted', target.device_id);
       AirconEvents.emit('devices:synced', { nodes: NodeService.getNodes(), aircons });
@@ -1685,7 +1821,7 @@ root.EcoTrackAirconState=exports;
         updated_at: new Date().toISOString()
       };
 
-      localStorage.setItem('ecoTrack_aircons', JSON.stringify(aircons));
+      (window.EcoTrackAccountStorage || localStorage).setItem('ecoTrack_aircons', JSON.stringify(aircons));
       AirconEvents.emit('aircon:state_changed', target);
 
       return target.state;
@@ -1872,7 +2008,7 @@ const AcCapabilityRegistry = (() => {
       const updated={...device,capability_profile:saved.capability_profile};
       updated.capabilities=this.getCapabilities(updated);
       const aircons=AirconProfileManager.getAll().map(ac=>ac.aircon_id===saved.id?updated:ac);
-      localStorage.setItem('ecoTrack_aircons',JSON.stringify(aircons));
+      (window.EcoTrackAccountStorage || localStorage).setItem('ecoTrack_aircons',JSON.stringify(aircons));
       AirconEvents.emit('aircon:updated',updated);
       AirconEvents.emit('devices:synced',{nodes:NodeService.getNodes(),aircons});
       window.EcoDataBus?.invalidate('aircons');
@@ -1887,13 +2023,15 @@ const AcCapabilityRegistry = (() => {
       const protocol = String(data.raw_type || data.protocol || '').trim().toUpperCase();
       if (!protocol || (!data.raw_data && !(Number(data.raw_count) >= 3)))
         return {success:false,message:'No valid IR frame was received. Retry while pressing the physical remote.'};
+      if (protocol === 'UNKNOWN') return {success:false,code:'IR_PROTOCOL_UNDECODED',message:'An IR signal was received, but its protocol could not be decoded. Try Power on the original AC remote.'};
       // A shared IR protocol identifies the encoding, not the unit's maker or custom name.
       return {...data,success:true,brand:null,protocol,ambiguous:true,
         message:'IR protocol ' + protocol + ' captured. The custom aircon name and manufacturer stay unchanged; enter them separately.'};
     }
     static async detectRemoteBrand(nodeId, options = {}) {
       try {
-        const data = options.nearby ? await window.EcoTrackHardwareCloud.learnNearby(nodeId, options) : await window.EcoTrackHardwareCloud.learn(nodeId);
+        const data = options.nearby ? await window.EcoTrackHardwareCloud.learnNearby(nodeId, options) :
+          await window.EcoTrackHardwareCloud.learn(nodeId, { protocolOnly: true });
         return this.decodeRemoteCapture(data);
       } catch (error) { return {success:false,message:error.message,code:error.code}; }
     }
@@ -1911,7 +2049,7 @@ const AcCapabilityRegistry = (() => {
       const device = AirconProfileManager.getById(device_id);
       const commands = sharedIrCodes.filter(row => row.aircon_id === device?.aircon_id || row.device_id === device_id);
       try {
-        const raw = localStorage.getItem('ecoTrack_ir_commands');
+        const raw = (window.EcoTrackAccountStorage || localStorage).getItem('ecoTrack_ir_commands');
         const legacy = raw ? JSON.parse(raw) : DEFAULT_IR_COMMANDS;
         return [...commands, ...legacy.filter(c => c.device_id === device_id && !commands.some(row => row.command_type === c.command_type))
           .map(row => ({ ...row, local_only: true }))];
@@ -2140,7 +2278,7 @@ const AcCapabilityRegistry = (() => {
         device.capabilities = CapabilityEngine.getCapabilities(device);
       }
 
-      // 3. Check Assigned AC Controller Device Status
+      // 3. Check Assigned AC Controller Status
       const node = NodeService.getNode(device.node_id);
       if (!['connected', 'online'].includes(String(node?.status || '').toLowerCase())) {
         const errorMsg = `Command not sent: Assigned hardware node (${device.node_id}) is currently OFFLINE.`;
@@ -2396,6 +2534,7 @@ const AcCapabilityRegistry = (() => {
     CentralLogService,
     AirconEvents,
     syncWithDatabase,
+    getRegistrySyncState: () => ({...registrySyncState}),
     receiveHardwareEvent,
     isConnectionOnlyNodeEvent,
     DEFAULT_NODES,

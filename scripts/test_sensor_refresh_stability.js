@@ -78,9 +78,8 @@ async function run() {
     await settled();
     const errorHeldOnRecovery = await page.locator('#sensorError').isVisible();
     if(name==='telemetry') assert((await page.locator('.sensor-metric.temperature').innerText()).includes('25'), 'Target setpoint stays connected');
-    if(name==='analytics') assert.equal(await page.locator('#sensorSnapshots .sensor-stat').first().locator('strong').innerText(),'25 °C');
+    if(name==='analytics') assert(/sensor-logs\.html/.test(page.url()),'Legacy Analytics URL redirects to the active forecast');
     const updated = name === 'telemetry' ? (await page.locator('.sensor-metric.temperature strong').innerText()).includes('25')
-      : name === 'analytics' ? (await page.locator('#sensorSnapshots .sensor-stat').first().locator('strong').innerText()) === '25 °C'
       : (await page.locator('#kpiEnergyVal').innerText()).includes('0.100');
     await page.clock.runFor(4000);
     const heldUntilMinimum = await page.locator('#sensorError').isVisible();

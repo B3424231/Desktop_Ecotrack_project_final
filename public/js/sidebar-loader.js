@@ -384,7 +384,7 @@ async function loadSidebar() {
     }
 
     // 1. Instant Synchronous Cache Check with versioning (0ms render!)
-    const SIDEBAR_VERSION = 'v29-control-center-analytics';
+    const SIDEBAR_VERSION = 'v34-sidebar';
     let cachedVer, cachedHTML;
     try {
       cachedVer = sessionStorage.getItem('ecoTrack_sidebar_ver');

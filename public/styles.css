@@ -9396,7 +9396,7 @@ html body:is(.app-shell,.eco-theme) #sidebar .nav-link.active { background: var(
 html body:is(.app-shell,.eco-theme) #sidebar :is(.sidebar-section-header,.sidebar-brand-subtitle) { color: var(--eco-muted) !important; }
 html body:is(.app-shell,.eco-theme) #sidebar :is(.sidebar-brand-text,#sidebarLogoText) { color: var(--eco-text) !important; }
 html body:is(.app-shell,.eco-theme) #sidebar :is(.logout-link,.logout-link span,.logout-link svg) { color: var(--eco-danger) !important; }
-html body:is(.app-shell,.eco-theme) :is(#kpiTotalUnits,#kpiOnlineUnits,#kpiActivePower,#kpiStandby,#kpiNodesOnline,#kpiCommandsSent,#kpiCommandsSuccess,#kpiCommandsFailed,#kpiEnergyVal,#kpiCostVal,#kpiRuntimeVal,#kpiActiveUnits) {
+html body:is(.app-shell,.eco-theme) :is(#kpiTotalUnits,#kpiOnlineUnits,#kpiActivePower,#kpiStandby,#kpiNodesOnline,#kpiCommandsSent,#kpiCommandsSuccess,#kpiCommandsFailed,#kpiEnergyVal,#kpiCostVal,#kpiActiveUnits) {
   color: var(--eco-text) !important; text-shadow: none !important;
 }
 html body:is(.app-shell,.eco-theme) #pageMaintStats .eco-summary-card {
@@ -9442,7 +9442,7 @@ html body:is(.app-shell,.eco-theme) :is(.header-period-btn.active,.granularity-b
   border-color: var(--eco-action) !important; box-shadow: none !important;
 }
 html body:is(.app-shell,.eco-theme) :is(.header-period-btn.active,.granularity-btn.active,.ranking-tab-btn.active) :is(span,svg) { color: var(--eco-on-action) !important; }
-html body:is(.app-shell,.eco-theme) :is(#kpiUtilization,#pageReportCountBadge,#activeCount) { color: var(--eco-text) !important; }
+html body:is(.app-shell,.eco-theme) :is(#pageReportCountBadge,#activeCount) { color: var(--eco-text) !important; }
 html body:is(.app-shell,.eco-theme) .filter-pill.active { color: var(--eco-accent) !important; background: var(--eco-selected) !important; border-color: var(--eco-accent) !important; box-shadow: none !important; }
 html body:is(.app-shell,.eco-theme) #clearNodesBtn { background: var(--eco-danger-bg) !important; color: var(--eco-danger) !important; border-color: var(--eco-danger) !important; box-shadow: none !important; }
 html body:is(.app-shell,.eco-theme) :is(.telem-metric-tile,.telem-stat-tile,.telem-schedule-tile,.telem-schedule-panel) { background: var(--eco-surface) !important; border-color: var(--eco-border) !important; box-shadow: none !important; }
@@ -9524,6 +9524,8 @@ html body:is(.app-shell,.eco-theme) .eco-table-frame {
 html body:is(.app-shell,.eco-theme) .eco-table-frame > table {
   width: 100%; border-radius: var(--eco-table-radius);
 }
+/* The reports table sits flush between its panel toolbar and footer. */
+#tabReportsContent .maintenance-report-table { --eco-table-radius:0; }
 html body:is(.app-shell,.eco-theme) .eco-table-frame thead,
 html body:is(.app-shell,.eco-theme) .eco-table-frame thead tr,
 html body:is(.app-shell,.eco-theme) .eco-table-frame thead th {
@@ -10286,6 +10288,15 @@ html body :is(.eco-repair-status, .eco-maintenance-count)[data-tone="danger"] {
 .eco-maintenance-count { justify-content: space-between; }
 .eco-maintenance-count strong { font-variant-numeric: tabular-nums; }
 .eco-maintenance-reading { display: inline-flex; flex-wrap: wrap; max-width: 100%; }
+/* Status dots keep solid semantic colors instead of the modal's surface tints. */
+html body:is(.app-shell,.eco-theme) #ecoCreateReportModal
+:is(#modalAirconDropdownTrigger,#modalAirconDropdownMenu,[data-maintenance-diagnostic])
+span.rounded-full.shrink-0 {
+  background: var(--eco-maintenance-dot, var(--eco-muted)) !important;
+  &:is(.bg-emerald-400,.bg-emerald-500) { --eco-maintenance-dot: var(--eco-success); }
+  &:is(.bg-amber-400,.bg-amber-500) { --eco-maintenance-dot: var(--eco-warning); }
+  &.bg-rose-500 { --eco-maintenance-dot: var(--eco-danger); }
+}
 .eco-maintenance-link {
   border: 1px solid var(--eco-input-border);
   background: var(--eco-surface);

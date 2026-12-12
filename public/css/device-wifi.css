@@ -1,0 +1,44 @@
+/* Wi-Fi settings use the registry's existing light/dark design tokens. */
+.device-wifi { position:fixed; inset:0; z-index:10000; display:flex; align-items:center; justify-content:center; padding:24px; background:#020617ad; backdrop-filter:blur(5px); color:var(--eco-text); }
+.device-wifi.hidden { display:none; }
+.device-wifi-card { width:min(540px,100%); max-height:calc(100dvh - 48px); display:flex; flex-direction:column; background:var(--eco-surface); border:1px solid var(--eco-border); border-radius:18px; box-shadow:0 24px 80px #0005; overflow:hidden; }
+.device-wifi header,.device-wifi footer { display:flex; align-items:center; justify-content:space-between; gap:16px; padding:20px 24px; flex-shrink:0; }
+.device-wifi header { border-bottom:1px solid var(--eco-border); }
+.device-wifi h3 { font-size:20px; font-weight:650; letter-spacing:-.4px; margin:0; }
+.device-wifi p { margin:4px 0 0; font-size:12px; line-height:1.6; color:var(--eco-muted); overflow-wrap:anywhere; }
+.device-wifi-body { padding:20px 24px; overflow-y:auto; min-height:0; display:grid; gap:20px; }
+.device-wifi section { min-width:0; }
+.device-wifi-heading { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:10px; }
+.device-wifi h4,.device-wifi label { font-size:12px; font-weight:600; }
+.device-wifi h4 { margin:0; }
+.device-wifi-current { padding:14px; border:1px solid var(--eco-border); border-radius:12px; background:var(--eco-canvas); }
+.device-wifi-current strong { display:block; font-size:14px; overflow-wrap:anywhere; }
+.device-wifi-status { padding:10px 12px; border-radius:9px; background:var(--eco-canvas); border:1px solid var(--eco-border); font-size:12px; line-height:1.6; overflow-wrap:anywhere; }
+.device-wifi-status[data-state="error"] { color:var(--eco-danger); }
+.device-wifi-status[data-state="success"] { color:var(--eco-accent); }
+.device-wifi-networks { border:1px solid var(--eco-border); border-radius:12px; max-height:200px; overflow-y:auto; }
+.device-wifi-empty { padding:16px; }
+html body.registry-page.app-shell .device-wifi button { font-size:12px; font-weight:600; min-height:38px; padding:8px 12px; border:1px solid var(--eco-border); border-radius:8px; color:var(--eco-text); background:var(--eco-surface); cursor:pointer; box-shadow:none; }
+html body.registry-page.app-shell .device-wifi button:hover:not(:disabled) { background:var(--eco-canvas); }
+html body.registry-page.app-shell .device-wifi .device-wifi-network { width:100%; display:flex; align-items:center; gap:12px; padding:13px 14px; text-align:left; border:0; border-bottom:1px solid var(--eco-border); border-radius:0; min-height:62px; }
+.device-wifi-network:last-child { border-bottom:0!important; }
+.device-wifi-network svg { flex-shrink:0; color:var(--eco-accent); }
+.device-wifi-network span { flex:1; min-width:0; }
+.device-wifi-network strong { display:block; font-size:13px; overflow-wrap:anywhere; }
+.device-wifi-network small { display:block; color:var(--eco-muted); font-weight:400; margin-top:3px; }
+.device-wifi-network[aria-pressed="true"] { box-shadow:inset 3px 0 var(--eco-accent)!important; background:var(--eco-canvas)!important; }
+.device-wifi-form { display:grid; gap:12px; }
+.device-wifi label { display:block; margin-bottom:6px; }
+html body.registry-page.app-shell .device-wifi input { width:100%; min-width:0; min-height:42px; border:1px solid var(--eco-border); border-radius:8px; padding:9px 12px; background:var(--eco-canvas); color:var(--eco-text); font-size:13px; }
+.device-wifi-password { display:flex; gap:8px; }
+.device-wifi-password input { flex:1; }
+.device-wifi footer { border-top:1px solid var(--eco-border); }
+html body.registry-page.app-shell .device-wifi button.device-wifi-primary { color:#fff; background:var(--eco-action); border-color:transparent; }
+html body.registry-page.app-shell .device-wifi button.device-wifi-primary:hover:not(:disabled) { filter:brightness(1.1); }
+.device-wifi .device-wifi-subtitle { max-width:390px; }
+@media(max-width:640px) {
+  .device-wifi { padding:10px; }
+  .device-wifi-card { max-height:calc(100dvh - 20px); }
+  .device-wifi header,.device-wifi footer,.device-wifi-body { padding:16px; }
+  .device-wifi h3 { font-size:18px; }
+}

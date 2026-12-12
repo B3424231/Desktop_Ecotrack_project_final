@@ -43,10 +43,10 @@ class EnergyPredictionTests(unittest.TestCase):
     def post(self, payload=None):
         return self.api.post("/api/predict-energy", json=self.payload if payload is None else payload)
 
-    def test_health_advertises_only_the_ready_extra_trees(self):
+    def test_health_advertises_three_ready_trained_models(self):
         data = self.api.get("/api/health").get_json()
-        self.assertEqual(data["models_available"], ["extra_trees"])
-        self.assertEqual(data["energy_prediction_models"], ["extra_trees"])
+        self.assertEqual(data["models_available"], ["extra_trees", "random_forest", "xgboost"])
+        self.assertEqual(data["energy_prediction_models"], ["extra_trees", "random_forest", "xgboost"])
         self.assertFalse(data["physical_accuracy_validated"])
         self.assertEqual(data["prediction_status"], "research_estimate_ready")
         self.assertEqual(data["model"], "extra_trees")
@@ -126,13 +126,34 @@ class EnergyPredictionTests(unittest.TestCase):
             self.assertAlmostEqual(response.get_json()['kwh'], float(row['extra_trees_estimated_kwh']), places=12)
 
     def test_retired_models_are_rejected_explicitly(self):
-        for name in ("random_forest", "xgboost", "hist_gradient_boosting", "decision_tree"):
+        for name in ("hist_gradient_boosting", "decision_tree", "unknown"):
             with self.subTest(model=name):
                 self.assertEqual(self.api.get("/api/prediction-metrics?model=" + name).status_code, 404)
                 self.assertEqual(self.api.get("/api/prediction-features?model=" + name).status_code, 404)
                 response = self.post({**self.payload, "model": name})
                 self.assertEqual(response.status_code, 404)
                 self.assertEqual(response.get_json()["error_code"], "MODEL_NOT_AVAILABLE")
+
+    def test_three_models_execute_distinct_pipelines_and_history_contracts(self):
+        predictions = []
+        for model, algorithm in EnergyPredictor.MODELS.items():
+            with self.subTest(model=model):
+                response = self.post({**self.payload, 'model': model})
+                self.assertEqual(response.status_code, 200, response.get_json())
+                data = response.get_json()
+                self.assertEqual(data['model'], model)
+                self.assertEqual(data['algorithm'], algorithm)
+                self.assertFalse(data['physical_accuracy_validated'])
+                self.assertIsNone(data['measured_energy_kwh'])
+                predictions.append(data['kwh'])
+                metrics = self.api.get('/api/prediction-metrics?model='+model).get_json()
+                self.assertEqual(metrics['test_rows'], 3712)
+                self.assertEqual(metrics['train_rows'], 12320)
+                self.assertEqual(metrics['validation_rows'], 2464)
+                status = self.api.get('/api/monitoring/energy-model?model='+model)
+                self.assertEqual(status.status_code, 200, status.get_json())
+                self.assertEqual(status.get_json()['model'], model)
+        self.assertGreater(len(set(predictions)), 1)
 
     def test_old_runtime_payload_cannot_be_converted_to_missing_features(self):
         response = self.post({"model": "extra_trees", "avg_temp": 25, "hours_used": 3,

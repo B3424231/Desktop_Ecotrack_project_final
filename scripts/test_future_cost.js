@@ -70,6 +70,66 @@ test('sensor grouping counts AC loads rather than temperature and pressure chips
   assert.equal(fc.sensorDevices(nodes,{available:false})[0].referenceKwh,null);
   assert.equal(fc.sensorDevices(nodes,{available:true,devices:[{node_id:'monitor-one',aircon_id:'other-ac',energy_kwh:9,estimated_seconds:3600}]})[0].referenceKwh,null);
 });
+function workspaceForecast({nodes=[],registryDevices=[],selection='',locationFilter=null}={}) {
+  const workspace=fs.readFileSync(path.join(__dirname,'../public/js/sensor-workspace.js'),'utf8');
+  const start=workspace.indexOf('  function selected()');
+  const end=workspace.indexOf('  function telemetryDevices()',start);
+  assert(start>=0 && end>start);
+  const scope=vm.createContext({Date,URL,page:'logs',nodes,registryDevices,locationFilter,
+    controlSnapshot:node=>node.snapshot || {},tariff:()=>13.24,base:()=> 'http://localhost:5000/api/monitoring',
+    fetch:async(_url,options)=>{
+      const {settings}=JSON.parse(options.body);
+      const complete=['temp','mode','fan'].every(field=>settings[field]!=null);
+      return {ok:complete,json:async()=>complete?{kwh:.8,output_unit:'kWh',horizon_hours:1,settings}:{error:'Missing explicit settings'}};
+    },
+    $:()=>({value:selection}),window:{EcoTrackFutureCost:fc}});
+  vm.runInContext(fs.readFileSync(path.join(__dirname,'../public/js/aircon-state.js'),'utf8'),scope);
+  vm.runInContext(workspace.slice(start,end),scope);
+  return scope.controllerFutureCostContext();
+}
+
+test('controller forecast lists registered ACs and predicts without local history',async()=>{
+  const registryDevices=[
+    {id:'registry:cloud-one',cloud_node_id:'cloud-one',active:true,aircon_id:'registered-ac',aircon_name:'Registered AC',
+      snapshot:{configured_state:{power:false,temp:24,fan:'medium',mode:'cool'}}},
+    {id:'registry:unassigned',cloud_node_id:'unassigned',active:true,name:'Unassigned controller'}
+  ];
+  const result=workspaceForecast({registryDevices});
+  assert.deepEqual(plain(result.devices.map(device=>device.id)),['registered-ac']);
+  assert.deepEqual(plain(result.devices[0].settings),{temp:24,fan:'medium',mode:'cool'});
+  const forecast=await fc.calculate({...plan,device:'registered-ac'}, {...result,source:'controller'},options);
+  assert.equal(forecast.deviceCount,1);
+  assert.equal(forecast.available,true);
+  assert(Math.abs(forecast.kwh-44.8)<1e-8);
+  const missing=workspaceForecast({registryDevices:[{...registryDevices[0],snapshot:{}}]});
+  const unavailable=await fc.calculate(plan,{...missing,source:'controller'},options);
+  assert.equal(unavailable.kwh,null);
+  assert.match(unavailable.reason,/Missing explicit settings/);
+});
+
+test('controller forecast sends one model field for each saved swing setting',()=>{
+  const result=workspaceForecast({registryDevices:[{id:'controller',cloud_node_id:'controller',aircon_id:'ac',
+    snapshot:{desired_state:{temp:24,fan:'auto',mode:'cool',swing:true,swing_vertical:false,horizontal_swing:false,swing_horizontal:'on',power:'on'}}}]});
+  assert.deepEqual(plain(result.devices[0].settings),{temp:24,fan:'auto',mode:'cool',swing:false,horizontal_swing:'on'});
+});
+
+test('controller forecast keeps exact device and room filters and deduplicates AC assignments',()=>{
+  const nodes=[{id:'local-one',cloud_node_id:'cloud-one',active:true,aircon_id:'ac-one',aircon_name:'First AC',location:'Room A'}];
+  const registryDevices=[
+    {id:'registry:cloud-one',cloud_node_id:'cloud-one',monitoring_id:'local-one',aircon_id:'ac-one',aircon_name:'First AC',location:'Room A'},
+    {id:'registry:cloud-two',cloud_node_id:'cloud-two',aircon_id:'ac-two',aircon_name:'Second AC',location:'Room B',
+      snapshot:{configured_state:{temp:26,fan:'high',mode:'cool'}}}
+  ];
+  const all=workspaceForecast({nodes,registryDevices});
+  assert.deepEqual(plain(all.devices.map(device=>device.id)),['ac-one','ac-two']);
+  const selected=workspaceForecast({nodes,registryDevices,selection:'cloud-two'});
+  assert.equal(selected.devices.length,1);
+  assert.equal(selected.devices[0].id,'ac-two');
+  assert.equal(selected.devices[0].settings.temp,26);
+  const room=workspaceForecast({nodes,registryDevices,locationFilter:'Room B'});
+  assert.deepEqual(plain(room.devices.map(device=>device.id)),['ac-two']);
+});
+
 test('AC selection remains exact and duplicate identities are rejected',async()=>{
   assert.equal((await fc.calculate({...plan,device:'ac-one'},sensor,options)).deviceCount,1);
   await assert.rejects(fc.calculate({...plan,device:'missing'},sensor,options),/No AC units/);

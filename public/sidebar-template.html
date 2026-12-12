@@ -184,7 +184,6 @@
     <div class="flex-1 sidebar-content">
       <h1 class="eco-primary-text text-lg font-bold text-cyan-400 flex items-center gap-2 sidebar-title"><img
           src="../assets/ecoTrack.png" alt="EcoTrack Logo" class="brand-logo rounded-md"> <span>EcoTrack</span></h1>
-      <p class="text-[10px] mt-0.5 sidebar-subtitle" style="color: var(--eco-muted) !important;">v1.0 Dashboard</p>
     </div>
     <button id="sidebarToggle" class="p-1.5 rounded-lg btn-glass text-cyan-200 flex-shrink-0 sidebar-toggle"
       aria-label="Toggle Sidebar">
@@ -200,7 +199,7 @@
     <!-- SECTION 1: CONTROL CENTER -->
     <div class="sidebar-section-header" data-eco-mode="controller">Control Center</div>
 
-    <a href="dashboard.html" class="nav-link" data-tooltip="Control Dashboard">
+    <a href="dashboard.html" class="nav-link" data-tooltip="Overview">
       <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5"
         class="text-cyan-400 shrink-0">
         <rect x="3" y="3" width="7" height="7" rx="1.5" />
@@ -208,10 +207,10 @@
         <rect x="14" y="14" width="7" height="7" rx="1.5" />
         <rect x="3" y="14" width="7" height="7" rx="1.5" />
       </svg>
-      <span>Control Dashboard</span>
+      <span>Overview</span>
     </a>
 
-    <a href="control.html" class="nav-link" data-tooltip="Aircon Control">
+    <a href="control.html" class="nav-link" data-tooltip="AC control">
       <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5"
         class="text-cyan-400 shrink-0">
         <line x1="4" y1="21" x2="4" y2="14" />
@@ -224,19 +223,14 @@
         <line x1="9" y1="8" x2="15" y2="8" />
         <line x1="17" y1="16" x2="23" y2="16" />
       </svg>
-      <span>Aircon Control</span>
-    </a>
-
-    <a href="analytics.html" class="nav-link" data-tooltip="Analytics">
-      <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M3 3v18h18M7 20v-8m5 8V8m5 12v-6"/></svg>
-      <span>Analytics</span>
+      <span>AC control</span>
     </a>
 
     <!-- SECTION 2: DEVICES & IR -->
     <div id="deviceRegistrationSection" class="sidebar-section-header" data-eco-mode="controller">Devices & IR</div>
 
 
-    <a href="nodes.html" class="nav-link" data-tooltip="Register AC Devices">
+    <a href="nodes.html" class="nav-link" data-tooltip="AC Controllers">
       <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5"
         class="text-cyan-400 shrink-0">
         <rect x="4" y="4" width="16" height="16" rx="2" />
@@ -250,10 +244,10 @@
         <line x1="1" y1="9" x2="4" y2="9" />
         <line x1="1" y1="15" x2="4" y2="15" />
       </svg>
-      <span>Register AC Devices</span>
+      <span>AC Controllers</span>
     </a>
 
-    <a href="ir-library.html" class="nav-link" data-tooltip="IR Command Library">
+    <a href="ir-library.html" class="nav-link" data-tooltip="AC Protocol Studio">
       <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5"
         class="text-cyan-400 shrink-0">
         <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" />
@@ -265,9 +259,9 @@
     </a>
 
     <!-- SECTION 3: SYSTEM & LOGS -->
-    <div id="systemLogsSection" class="sidebar-section-header">System & Logs</div>
+    <div id="systemLogsSection" class="sidebar-section-header">Operations</div>
 
-    <a href="scheduler.html" class="nav-link" data-tooltip="AC Device Scheduler">
+    <a href="scheduler.html" class="nav-link" data-tooltip="Schedules">
       <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5"
         class="text-cyan-400 shrink-0">
         <rect x="3" y="4" width="18" height="18" rx="2" ry="2" />
@@ -276,16 +270,16 @@
         <line x1="3" y1="10" x2="21" y2="10" />
         <circle cx="12" cy="15" r="2" />
       </svg>
-      <span>AC Device Scheduler</span>
+      <span>Schedules</span>
     </a>
 
-    <a href="rules.html" class="nav-link" data-tooltip="Rules Management">
+    <a href="rules.html" class="nav-link" data-tooltip="Rules">
       <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5"
         class="text-cyan-400 shrink-0">
         <path d="M12 2L2 7v10c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V7l-10-5z" />
         <path d="M12 12l-8-4.3 8-4.3 8 4.3" />
       </svg>
-      <span>Rules Management</span>
+      <span>Rules</span>
     </a>
 
     <a href="Notification.html?v=4" class="nav-link relative" data-tooltip="Notifications" aria-label="Notifications">
@@ -299,6 +293,13 @@
         class="notif-badge hidden" aria-hidden="true">0</span>
     </a>
 
+    <a href="activity-logs.html" class="nav-link" data-tooltip="Activity Logs">
+      <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" class="text-cyan-400 shrink-0" aria-hidden="true">
+        <path d="M7 3h10v18H7zM10 8h4m-4 4h4m-4 4h4" stroke-linecap="round" stroke-linejoin="round" />
+      </svg>
+      <span>Activity Logs</span>
+    </a>
+
     <a href="staff.html" class="nav-link" data-tooltip="Maintenance">
       <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5"
         class="text-cyan-400 shrink-0">
@@ -307,9 +308,9 @@
       </svg>
       <span>Maintenance</span>
     </a>
-    <a href="sensor-logs.html" class="nav-link" data-tooltip="AC Energy Forecast">
+    <a href="sensor-logs.html" class="nav-link" data-tooltip="Energy &amp; costs">
       <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M11 4H4v18h16V11M14 3h7v5M10 16l3-1 8-9-3-3-8 10z"/></svg>
-      <span>AC Energy Forecast</span>
+      <span>Energy &amp; costs</span>
     </a>
   </nav>
 

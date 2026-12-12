@@ -71,15 +71,30 @@ async function main() {
     num: (value, digits = 1) => Number.isFinite(value) ? value.toFixed(digits) : 'Unavailable',
     stat: (label, value, note) => `${label}: ${value} (${note})`, stats: { sample_count: 3, confirmed_state_count: 0, confirmed_unit_hours: 0, observed_unit_hours: 2 } });
   vm.runInContext(read('public/js/airflow-pressure.js'),sensorStats);
-  vm.runInContext(section('public/js/sensor-workspace.js','  function airflowAverage(','  function historicalAirflow('),sensorStats);
-  vm.runInContext(section('public/js/sensor-workspace.js', '  function renderStats()', '  function tariff()'), sensorStats);
+  vm.runInContext(section('public/js/sensor-workspace.js', '  function renderStats(', '  function tariff()'), sensorStats);
   sensorStats.renderStats();
-  assert(snapshots.innerHTML.includes('Confirmed Operation: Unknown'), 'Connectivity and sample counts do not imply confirmed AC-on runtime');
+  assert(snapshots.innerHTML.includes('Observed Intervals: 2.00 h'), 'Coverage follows recorded timestamps');
+  assert(!snapshots.innerHTML.includes('Confirmed Operation'), 'Observed intervals must not be described as confirmed AC runtime');
   sensorStats.stats = { ...sensorStats.stats, confirmed_state_count: 3, confirmed_unit_hours: 0 };
   sensorStats.renderStats();
-  assert(snapshots.innerHTML.includes('Confirmed Operation: 0 h'), 'Confirmed OFF feedback retains a real zero runtime');
+  assert(snapshots.innerHTML.includes('Observed Intervals: 2.00 h'), 'Power feedback must not change recorded interval coverage');
   sensorStats.stats.confirmed_unit_hours = 2;
-  sensorStats.renderStats(); assert(snapshots.innerHTML.includes('Confirmed Operation: 2 h'));
+  sensorStats.renderStats(); assert(!snapshots.innerHTML.includes('Confirmed Operation'));
+
+  const maintenance = environment({ maintenanceDisplayText: String });
+  const maintenancePath = 'public/js/maintenance-modal.js';
+  vm.runInContext(section(maintenancePath, '  function renderMaintenanceDiagnostics(', '  let maintenanceBatteryRead')
+    + section(maintenancePath, '  const DEFAULT_CHECKLIST_TEMPLATES', '  function saveActiveChecklistTemplates'), maintenance);
+  const diagnostics = maintenance.renderMaintenanceDiagnostics({ state: 'Online', controls: {
+    temp: { val: '30°C' }, pressure: { val: '230 RPM' }, battery: { val: '80%' }, signal: { val: '-57 dBm' }
+  } });
+  assert.doesNotMatch(diagnostics, /Temperature|30°C|230 RPM|Airflow/);
+  assert.match(diagnostics, /80%/);
+  assert.match(diagnostics, /-57 dBm/);
+  assert(!maintenance.getActiveChecklistTemplates().some(item => item.name === 'Rotation Monitoring Inspection'));
+  const savedTemplate = [{ name: 'Rotation Monitoring Inspection', selected: true }, { name: 'Filter Cleaning', selected: false }];
+  maintenance.localStorage.setItem('ecoTrack_checklist_templates', JSON.stringify(savedTemplate));
+  assert.equal(JSON.stringify(maintenance.getActiveChecklistTemplates()), JSON.stringify(savedTemplate.slice(1)));
 
   let database = client(q => q.operation === 'update' ? { data: [{ id: 'canonical' }] } : { data: q.field === 'id' ? null : { id: 'canonical' } });
   let result = await ipcHandler('node-update-schedule', database)(null, { id: 'stale', name: 'node-4', wakeTime: '08:00', sleepTime: '18:00', intervalVal: 30, intervalUnit: 'Seconds' });
@@ -152,10 +167,12 @@ async function main() {
 
   const reportList = [{ id: 'parent' }, { id: 'child', parent_report_id: 'parent' }, { id: 'unrelated' }];
   const deletion = environment({ _reportsCache: reportList, getReports: () => deletion._reportsCache,
+    reportWriteRevision:0,reportVersions:new Map(),confirmedReportWrites:new Map(),
+    normalizeReport:report=>report,syncReportsWithLinkedRepairs:rows=>rows,deduplicateReports:rows=>rows,
     getSb: () => null, refreshPageReportsView() {}, broadcastMaintenanceChange() {}, showToast() {} });
   let requestedIds;
   deletion.window.electron = { invoke: async (_, ids) => { requestedIds = ids; return { success: false, error: 'Foreign key constraint' }; } };
-  vm.runInContext(section('public/js/maintenance-modal.js', '  async function deleteReports(', '  // Delete Single Report'), deletion);
+  vm.runInContext(section('public/js/maintenance-modal.js','  function mergeReportsSafely(','  let _isRefreshingReportsView')+section('public/js/maintenance-modal.js', '  async function deleteReports(', '  // Delete Single Report'), deletion);
   assert.equal(await deletion.deleteReports(['parent']), false);
   assert.equal(deletion._reportsCache.length, 3);
   assert(requestedIds.includes('child'));

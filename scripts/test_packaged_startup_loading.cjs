@@ -17,6 +17,7 @@ const report={status:'RUNNING',executable,isolatedProfile:env.ECOTRACK_USER_DATA
  report.startupFeedbackObservedMs=Math.round(performance.now()-began);loading.on('pageerror',e=>report.rendererErrors.push(e.message));
  assert.equal(await loading.evaluate(()=>typeof window.electron),'undefined');
  assert.equal(await loading.getByRole('progressbar').getAttribute('aria-valuenow'),null);
+ await application.evaluate(async({BrowserWindow})=>{const deadline=Date.now()+10000;while(Date.now()<deadline){const window=BrowserWindow.getAllWindows().find(w=>w.webContents.getURL().endsWith('/startup.html'));if(window?.isVisible())return;await new Promise(resolve=>setTimeout(resolve,25));}throw new Error('Startup window did not become visible after ready-to-show.');});
  const isolated=await application.evaluate(({BrowserWindow})=>{const window=BrowserWindow.getAllWindows().find(w=>w.webContents.getURL().endsWith('/startup.html'));const p=window.webContents.getLastWebPreferences();return {contextIsolation:p.contextIsolation,nodeIntegration:p.nodeIntegration,sandbox:p.sandbox,preload:!!p.preload,visible:window.isVisible()};});
  assert.deepEqual(isolated,{contextIsolation:true,nodeIntegration:false,sandbox:true,preload:false,visible:true});
  await loading.screenshot({path:path.join(out,'startup-loading.png')});report.checks.push('Visible branded startup feedback has no preload/IPC and shows indeterminate progress');

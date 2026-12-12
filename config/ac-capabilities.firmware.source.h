@@ -1,10 +1,5 @@
 // BEGIN GENERATED AC CAPABILITIES
 const char AC_CAPABILITY_JSON[] PROGMEM = R"ACREG(/* AC_FIRMWARE_JSON */)ACREG";
-JsonDocument acRegistry;
-bool acRegistryReady=false;
-void ensureAcRegistry() {
-  if(!acRegistryReady)acRegistryReady=!deserializeJson(acRegistry,AC_CAPABILITY_JSON);
-}
 void mergeAcCaps(JsonObject target,JsonObjectConst change) {
   for(JsonPairConst item:change){
     if(item.value().is<JsonObjectConst>() && target[item.key()].is<JsonObject>())mergeAcCaps(target[item.key()].as<JsonObject>(),item.value().as<JsonObjectConst>());
@@ -12,7 +7,14 @@ void mergeAcCaps(JsonObject target,JsonObjectConst change) {
   }
 }
 void resolveAcProfile(const String &protocol,int16_t model,JsonDocument &profile) {
-  ensureAcRegistry();profile.set(acRegistry["protocols"][protocol].as<JsonVariantConst>());
+  // Keep the catalog in flash. Parsing every protocol into a permanent document
+  // consumes the contiguous RAM required to reconnect a verified TLS session.
+  JsonDocument filter, selected;
+  filter["protocols"][protocol] = true;
+  const auto error = deserializeJson(selected, AC_CAPABILITY_JSON, DeserializationOption::Filter(filter));
+  profile.clear();
+  if (error) return;
+  profile.set(selected["protocols"][protocol].as<JsonVariantConst>());
   JsonObjectConst change=profile["model_rules"][String(model)].as<JsonObjectConst>();
   if(!change.isNull()){
     JsonDocument copy;copy.set(change);mergeAcCaps(profile.as<JsonObject>(),copy.as<JsonObjectConst>());

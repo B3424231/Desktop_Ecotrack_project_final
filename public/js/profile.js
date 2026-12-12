@@ -86,8 +86,8 @@ async function loadProfileWithSWR(forceRefresh = false) {
     location: loadedProfile?.location || localUser.location || 'Philippines',
     // The legacy shared key has no owner and must never be assigned to an account.
     avatar: profileId ? localStorage.getItem(`ecoTrack_avatar:${profileId}`) || '' : '',
-    created: loadedProfile?.created || localUser.created || '2026-07-03T00:00:00Z',
-    last_login: loadedProfile?.last_login || localUser.last_login || '2026-07-03T08:00:00Z',
+    created: loadedProfile?.created || localUser.created || null,
+    last_login: loadedProfile?.last_login || localUser.last_login || null,
     is_active: loadedProfile?.is_active !== undefined ? loadedProfile.is_active : true,
     session_timeout: getSessionTimeoutSetting({session_timeout: loadedProfile?.session_timeout ?? localUser.session_timeout})
   };
@@ -96,13 +96,13 @@ async function loadProfileWithSWR(forceRefresh = false) {
 }
 
 const formatDate = (dateStr) => {
-  if (!dateStr) return 'N/A';
+  if (!dateStr || !Number.isFinite(Date.parse(dateStr))) return 'Unavailable';
   const options = { year: 'numeric', month: 'long', day: 'numeric' };
   return new Date(dateStr).toLocaleDateString('en-US', options);
 };
 
 const formatDateTime = (dateStr) => {
-  if (!dateStr) return 'N/A';
+  if (!dateStr || !Number.isFinite(Date.parse(dateStr))) return 'Unavailable';
   const options = { year: 'numeric', month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit' };
   return new Date(dateStr).toLocaleDateString('en-US', options);
 };
@@ -165,7 +165,7 @@ function initProfileSessionTimeout() {
   select.value = getSessionTimeoutSetting(currentUser);
   select.addEventListener('change', () => {
     const setting = select.value;
-    localStorage.setItem('ecoTrack_session_timeout', setting);
+    (window.EcoTrackAccountStorage || localStorage).setItem('ecoTrack_session_timeout', setting);
     let cachedUser;
     try { cachedUser = JSON.parse(localStorage.getItem('ecoTrack_profile_user') || '{}'); }
     catch (_) { cachedUser = {}; }
@@ -183,7 +183,12 @@ document.addEventListener('DOMContentLoaded', async () => {
   const tabs = [
     { btn: document.getElementById('tabBtnProfile'), panel: document.getElementById('panelProfile') },
     { btn: document.getElementById('tabBtnSecurity'), panel: document.getElementById('panelSecurity') },
-    { btn: document.getElementById('tabBtnHistory'), panel: document.getElementById('panelHistory'), onOpen: () => renderLoginHistory() }
+    { btn: document.getElementById('tabBtnHistory'), panel: document.getElementById('panelHistory'), onOpen: () => renderLoginHistory() },
+    {
+      btn: document.getElementById('tabBtnActivity'),
+      panel: document.getElementById('panelActivity'),
+      onOpen: () => window.EcoTrackActivityLogs?.mount(document.querySelector('#panelActivity [data-activity-logs]'))
+    }
   ];
 
   function switchTab(activeTab) {
@@ -307,17 +312,17 @@ document.addEventListener('DOMContentLoaded', async () => {
   function updateHeaderNotificationBadge() {
     const badge = document.getElementById('headerNotificationBadge');
     if (!badge) return;
-    const isEnabled = localStorage.getItem('ecoTrack_notifications_enabled') !== 'false';
+    const isEnabled = (window.EcoTrackAccountStorage || localStorage).getItem('ecoTrack_notifications_enabled') !== 'false';
     if (!isEnabled) {
       badge.classList.add('hidden');
       badge.style.display = 'none';
       return;
     }
     try {
-      const readState = JSON.parse(localStorage.getItem('ecoTrackNotificationReadState') || '{}');
+      const readState = JSON.parse((window.EcoTrackAccountStorage || localStorage).getItem('ecoTrackNotificationReadState') || '{}');
       
       const processNotifs = (data) => {
-        if (localStorage.getItem('ecoTrack_notifications_enabled') === 'false') {
+        if ((window.EcoTrackAccountStorage || localStorage).getItem('ecoTrack_notifications_enabled') === 'false') {
           badge.classList.add('hidden');
           badge.style.display = 'none';
           return;
@@ -359,10 +364,10 @@ document.addEventListener('DOMContentLoaded', async () => {
   updateHeaderNotificationBadge();
   setInterval(updateHeaderNotificationBadge, 8000);
   window.addEventListener('storage', (e) => {
-    if (e.key === 'ecoTrackNotificationReadState') {
+    if (e.key && e.key === (window.EcoTrackAccountStorage ? window.EcoTrackAccountStorage.key('ecoTrackNotificationReadState') : 'ecoTrackNotificationReadState')) {
       updateHeaderNotificationBadge();
     }
-    if (e.key === 'ecoTrack_notifications_enabled') {
+    if (e.key && e.key === (window.EcoTrackAccountStorage ? window.EcoTrackAccountStorage.key('ecoTrack_notifications_enabled') : 'ecoTrack_notifications_enabled')) {
       const isEnabled = e.newValue !== 'false';
       renderNotifToggleState(isEnabled);
       updateHeaderNotificationBadge();
@@ -408,15 +413,15 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   }
 
-  const isNotifEnabled = localStorage.getItem('ecoTrack_notifications_enabled') !== 'false';
+  const isNotifEnabled = (window.EcoTrackAccountStorage || localStorage).getItem('ecoTrack_notifications_enabled') !== 'false';
   renderNotifToggleState(isNotifEnabled);
 
   if (notifToggleBtn) {
     notifToggleBtn.addEventListener('click', (e) => {
       e.preventDefault();
-      const current = localStorage.getItem('ecoTrack_notifications_enabled') !== 'false';
+      const current = (window.EcoTrackAccountStorage || localStorage).getItem('ecoTrack_notifications_enabled') !== 'false';
       const newState = !current;
-      localStorage.setItem('ecoTrack_notifications_enabled', newState ? 'true' : 'false');
+      (window.EcoTrackAccountStorage || localStorage).setItem('ecoTrack_notifications_enabled', newState ? 'true' : 'false');
       renderNotifToggleState(newState);
 
       window.dispatchEvent(new CustomEvent('notifications:toggled', { detail: { enabled: newState } }));
@@ -441,7 +446,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   window.addEventListener('storage', (e) => {
-    if (e.key === 'ecoTrack_notifications_enabled') {
+    if (e.key && e.key === (window.EcoTrackAccountStorage ? window.EcoTrackAccountStorage.key('ecoTrack_notifications_enabled') : 'ecoTrack_notifications_enabled')) {
       const isEnabled = e.newValue !== 'false';
       renderNotifToggleState(isEnabled);
       updateHeaderNotificationBadge();
@@ -652,7 +657,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   function getLoginHistory() {
     let history = [];
     try {
-      history = JSON.parse(localStorage.getItem('ecoTrack_loginHistory')) || [];
+      history = JSON.parse((window.EcoTrackAccountStorage || localStorage).getItem('ecoTrack_loginHistory')) || [];
     } catch (e) {
       history = [];
     }
@@ -663,7 +668,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       history = [
         { id: 'log_cur', device: 'Windows • Chrome', ip: '127.0.0.1 (Current Session)', time: `${formattedDate} • ${formattedTime}`, status: 'Active', isCurrent: true }
       ];
-      localStorage.setItem('ecoTrack_loginHistory', JSON.stringify(history));
+      (window.EcoTrackAccountStorage || localStorage).setItem('ecoTrack_loginHistory', JSON.stringify(history));
     }
     return history;
   }
@@ -728,7 +733,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       const history = getLoginHistory();
       const cur = history.find(h => h.isCurrent);
       const newHistory = cur ? [cur] : [];
-      localStorage.setItem('ecoTrack_loginHistory', JSON.stringify(newHistory));
+      (window.EcoTrackAccountStorage || localStorage).setItem('ecoTrack_loginHistory', JSON.stringify(newHistory));
       renderLoginHistory();
       showProfileToast('Past login activity history cleared.', 'info');
     });

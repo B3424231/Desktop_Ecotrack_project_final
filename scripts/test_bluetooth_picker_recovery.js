@@ -1,0 +1,40 @@
+'use strict';
+const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),path=require('node:path');
+const source=fs.readFileSync('src/main.js','utf8');
+const trusted=source.slice(source.indexOf('function isTrustedDatabaseCaller('),source.indexOf('let databaseSessionSync'));
+const ipc=source.slice(source.indexOf('const bluetoothSelections = new Map();'),source.indexOf("ipcMain.handle('scan-ble'"));
+const selector=source.slice(source.indexOf("  mainWindow.webContents.on('select-bluetooth-device'"),source.indexOf('  mainWindow.webContents.session.setBluetoothPairingHandler'));
+function harness(){
+ const handlers=new Map(),events=new Map(),timers=new Map(),sent=[],callbacks=[];let timerId=0;
+ const frame={url:require('node:url').pathToFileURL(path.resolve('public/nodes.html')).href};
+ const sender={mainFrame:frame,getURL:()=>frame.url,on:(name,fn)=>events.set(name,fn),send:(name,data)=>sent.push({name,data})};
+ const context=vm.createContext({require,path,__dirname:path.resolve('src'),mainWindow:{webContents:sender},ipcMain:{handle:(name,fn)=>handlers.set(name,fn)},setTimeout:(fn,ms)=>{timers.set(++timerId,{fn,ms});return timerId;},clearTimeout:id=>timers.delete(id)});
+ vm.runInContext(trusted+ipc+selector,context);
+ return {handlers,events,timers,sent,callbacks,event:{sender,senderFrame:frame},discover(devices){events.get('select-bluetooth-device')({preventDefault(){}},devices,value=>callbacks.push(value));}};
+}
+(async()=>{
+ const device={deviceId:'observed-radio',deviceName:'EcoTrack-esp32s3-001122334455'};
+ let app=harness();app.discover([]);const oldTimer=[...app.timers.keys()][0];app.discover([device]);
+ assert(!app.timers.has(oldTimer),'Selection gets its own timeout after the device becomes visible');
+ app.discover([]);
+ const response=await app.handlers.get('bluetooth-select-response')(app.event,{request_id:app.sent[0].data.request_id,device_id:device.deviceId});
+ assert.equal(response.success,true);assert.equal(app.callbacks[0],device.deviceId);assert.equal(app.timers.size,0);
+ console.log('PASS a visible device remains selectable after transient advertisement loss; its selection timeout starts when shown');
+ app=harness();app.discover([device]);[...app.timers.values()][0].fn();
+ assert.equal(app.sent.at(-1).name,'bluetooth-select-ended');assert.equal(app.callbacks[0],'');
+ const expired=await app.handlers.get('bluetooth-select-response')(app.event,{request_id:app.sent[0].data.request_id,device_id:device.deviceId});
+ assert.equal(expired.success,false);assert.equal(app.callbacks.length,1);
+ console.log('PASS expired selection closes the renderer picker and cannot invoke its callback twice');
+ const listeners=new Map(),calls=[],dialogs=[];
+ const document={body:{append(node){if(node.tag==='dialog')dialogs.push(node);}},createElement(tag){const events=new Map();return {tag,textContent:'',children:[],append(...children){this.children.push(...children);},addEventListener:(name,fn)=>events.set(name,fn),setAttribute(){},focus(){},showModal(){},close(){this.closed=true;events.get('close')?.();},remove(){this.removed=true;},click(){events.get('click')?.();}};}};
+ const root={document,electron:{on:(name,fn)=>listeners.set(name,fn),invoke:async(name,data)=>{calls.push({name,data});return {success:true};}}};
+ vm.runInNewContext(fs.readFileSync('public/js/hardware-cloud.js','utf8'),{window:root});
+ const choosing=listeners.get('bluetooth-select-request')({}, {request_id:'expired',devices:[device]});
+ listeners.get('bluetooth-select-ended')({}, {request_id:'expired',reason:'timeout'});await choosing;
+ assert.equal(dialogs[0].closed,true);assert.equal(dialogs[0].removed,true);assert.equal(calls.length,0);
+ console.log('PASS an expired renderer dialog is removed without submitting a stale device choice');
+ const html=fs.readFileSync('public/nodes.html','utf8'),start=html.indexOf('      async function scanForBleDevices() {'),end=html.indexOf('      function renderDiscoveredBleNodes()',start),toasts=[];
+ const scan=vm.createContext({window:{EcoTrackHardwareCloud:{connect:async()=>{throw Object.assign(new Error('No device was selected.'),{selection_cancelled:true});}},EcoToast:{show:(message,kind)=>toasts.push({message,kind})}},discoveredBleDevices:[],registrationResumeRevision:0,registrationSessionVersion:1,modal:{classList:{contains:()=>false}}});
+ vm.runInContext(html.slice(start,end),scan);assert.equal(await scan.scanForBleDevices(),false);assert.equal(toasts.length,1);assert.equal(toasts[0].kind,'info');
+ console.log('PASS picker cancellation produces one neutral message instead of blaming firmware');
+})().catch(error=>{console.error(error);process.exitCode=1;});

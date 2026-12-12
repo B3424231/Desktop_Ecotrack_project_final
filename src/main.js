@@ -120,13 +120,13 @@ ipcMain.handle('scan-wifi', async () => {
                   if (!ssid) continue;
 
                   const authLine = lines.find(l => l.toLowerCase().startsWith('authentication') || l.toLowerCase().startsWith('autenticaci'));
-                  const authStr = authLine ? authLine.split(':').slice(1).join(':').trim() : 'WPA2-Personal';
+                  const authStr = authLine ? authLine.split(':').slice(1).join(':').trim() : null;
 
                   const bssidBlocks = block.split(/^\s*BSSID \d+\s*:/m);
                   bssidBlocks.shift();
 
                   let bestQuality = -1;
-                  let bestChannel = 6;
+                  let bestChannel = null;
                   if (bssidBlocks.length > 0) {
                     for (const bBlock of bssidBlocks) {
                       const bLines = bBlock.split('\n').map(l => l.trim());
@@ -134,29 +134,31 @@ ipcMain.handle('scan-wifi', async () => {
                         const l = bLines.find(x => x.toLowerCase().startsWith(lbl.toLowerCase()));
                         return l ? l.split(':').slice(1).join(':').trim() : '';
                       };
-                      const sig = parseInt((getBVal('Signal') || getBVal('Señal') || '0%').replace('%', ''), 10) || 0;
+                      const parsedSignal = parseInt((getBVal('Signal') || getBVal('Señal')).replace('%', ''), 10);
+                      const sig = Number.isFinite(parsedSignal) ? parsedSignal : null;
                       const ch = parseInt(getBVal('Channel') || getBVal('Canal') || '0', 10) || 0;
-                      if (ch <= 14 && sig > bestQuality) {
+                      if (ch >= 1 && ch <= 14 && (bestChannel === null || (sig ?? -1) > (bestQuality ?? -1))) {
                         bestQuality = sig;
-                        bestChannel = ch || 6;
+                        bestChannel = ch;
                       }
                     }
                   } else {
-                    const sig = parseInt((lines.find(l => l.toLowerCase().startsWith('signal'))?.split(':')?.[1] || '0').replace('%', ''), 10) || 0;
+                    const parsedSignal = parseInt((lines.find(l => l.toLowerCase().startsWith('signal'))?.split(':')?.[1] || '').replace('%', ''), 10);
+                    const sig = Number.isFinite(parsedSignal) ? parsedSignal : null;
                     const ch = parseInt((lines.find(l => l.toLowerCase().startsWith('channel'))?.split(':')?.[1] || '0').trim(), 10) || 0;
-                    if (ch <= 14) {
+                    if (ch >= 1 && ch <= 14) {
                       bestQuality = sig;
-                      bestChannel = ch || 6;
+                      bestChannel = ch;
                     }
                   }
 
-                  if (bestQuality >= 0) {
+                  if (bestChannel !== null) {
                     wifiNetworkMemoryCache.set(ssid, {
                       ssid,
-                      rssi: Math.round(-100 + bestQuality * 0.65),
+                      rssi: null, // Windows reports signal quality, not measured dBm.
                       quality: bestQuality,
                       channel: bestChannel,
-                      security: authStr || 'WPA2-Personal',
+                      security: authStr,
                       is24Ghz: true,
                       lastSeen: Date.now()
                     });
@@ -175,16 +177,16 @@ ipcMain.handle('scan-wifi', async () => {
                   if (!ssid) continue;
 
                   const authLine = lines.find(l => l.toLowerCase().startsWith('authentication') || l.toLowerCase().startsWith('autenticaci'));
-                  const authStr = authLine ? authLine.split(':').slice(1).join(':').trim() : 'WPA2-Personal';
+                  const authStr = authLine ? authLine.split(':').slice(1).join(':').trim() : null;
 
                   if (!wifiNetworkMemoryCache.has(ssid)) {
                     wifiNetworkMemoryCache.set(ssid, {
                       ssid,
-                      rssi: -74,
-                      quality: 40,
-                      channel: 6,
-                      security: authStr || 'WPA2-Personal',
-                      is24Ghz: true,
+                      rssi: null,
+                      quality: null,
+                      channel: null,
+                      security: authStr,
+                      is24Ghz: null,
                       lastSeen: Date.now()
                     });
                   }
@@ -200,16 +202,18 @@ ipcMain.handle('scan-wifi', async () => {
                   const chLine = lines.find(l => l.startsWith('Channel'));
                   if (ssidLine) {
                     const ssid = ssidLine.split(':').slice(1).join(':').trim();
-                    const sig = parseInt((sigLine?.split(':')?.[1] || '100').replace('%', ''), 10) || 100;
-                    const ch = parseInt((chLine?.split(':')?.[1] || '6').trim(), 10) || 6;
+                    const parsedSignal = parseInt((sigLine?.split(':')?.[1] || '').replace('%', ''), 10);
+                    const sig = Number.isFinite(parsedSignal) ? parsedSignal : null;
+                    const ch = parseInt((chLine?.split(':')?.[1] || '').trim(), 10) || null;
+                    const authLine = lines.find(l => /^Authentication\s*:/i.test(l));
                     if (ssid) {
                       wifiNetworkMemoryCache.set(ssid, {
                         ssid,
-                        rssi: Math.round(-100 + sig * 0.65),
+                        rssi: null,
                         quality: sig,
                         channel: ch,
-                        security: 'WPA2-Personal',
-                        is24Ghz: true,
+                        security: authLine ? authLine.split(':').slice(1).join(':').trim() : null,
+                        is24Ghz: ch === null ? null : ch >= 1 && ch <= 14,
                         lastSeen: Date.now()
                       });
                     }
@@ -228,8 +232,10 @@ ipcMain.handle('scan-wifi', async () => {
                 }
 
                 const networks = Array.from(wifiNetworkMemoryCache.values());
-                networks.sort((a, b) => b.quality - a.quality);
-                if (networks.length > 0) networks[0].isRecommended = true;
+                networks.sort((a, b) => (b.quality ?? -1) - (a.quality ?? -1));
+                for (const network of networks) network.isRecommended = false;
+                const recommended = networks.find(network => network.is24Ghz === true && Number.isFinite(network.quality));
+                if (recommended) recommended.isRecommended = true;
 
                 resolve({ success: true, networks });
               }
@@ -399,8 +405,11 @@ function isTrustedDatabaseCaller(event) {
 }
 
 let databaseSessionSync = Promise.resolve();
-require('./system-notifications').registerSystemNotifications({
+let databaseSubject = null;
+let campusHistoryAllowed = false;
+const closeAccountNotifications = require('./system-notifications').registerSystemNotifications({
   ipcMain, Notification, isTrustedCaller: isTrustedDatabaseCaller, focusMainWindow,
+  getRecipient: () => campusHistoryAllowed ? databaseSubject : null,
   getWindow: () => mainWindow, icon: runtimeResource('public/assets/ecoTrack.png')
 });
 ipcMain.handle('auth-set-session', async (event, session) => {
@@ -408,16 +417,32 @@ ipcMain.handle('auth-set-session', async (event, session) => {
   const client = getSupabaseAdmin();
   if (!client) return { success: false, error: 'Public database configuration is unavailable' };
   const task = databaseSessionSync.catch(() => {}).then(async () => {
+    const previousSubject = databaseSubject;
+    databaseSubject = null;
+    campusHistoryAllowed = false;
     if (!session) {
+      closeAccountNotifications();
       try { await client.auth.signOut({ scope: 'local' }); } catch (_) {}
       return { success: true };
     }
-    if (typeof session.access_token !== 'string' || typeof session.refresh_token !== 'string') return { success: false, error: 'Invalid session' };
+    if (typeof session.access_token !== 'string' || typeof session.refresh_token !== 'string') {
+      closeAccountNotifications();
+      return { success: false, error: 'Invalid session' };
+    }
     try {
-      await client.auth.setSession({ access_token: session.access_token, refresh_token: session.refresh_token });
+      const { data, error } = await client.auth.setSession({ access_token: session.access_token, refresh_token: session.refresh_token });
+      if (error || !data?.user?.id || data.user.id !== data.session?.user?.id) {
+        closeAccountNotifications();
+        return { success: false, error: 'Session could not be verified' };
+      }
+      const access = data.user.role === 'ecotrack_workspace_admin' ? null : await client.rpc('ecotrack_is_admin');
+      campusHistoryAllowed = access?.data === true && !access.error;
+      databaseSubject = data.user.id;
+      if (previousSubject !== databaseSubject || !campusHistoryAllowed) closeAccountNotifications();
       return { success: true };
     } catch (_) {
-      return { success: true };
+      closeAccountNotifications();
+      return { success: false, error: 'Session could not be verified' };
     }
   });
   databaseSessionSync = task;
@@ -431,7 +456,8 @@ function registerDatabaseHandler(channel, handler) {
     const client = getSupabaseAdmin();
     if (!client) return { success: false, error: 'Public database configuration is unavailable' };
     const { data: sessionData } = await client.auth.getSession().catch(() => ({ data: { session: null } }));
-    if (!sessionData?.session) return { success: false, error: 'Sign in to continue', code: '42501' };
+    if (!databaseSubject || sessionData?.session?.user?.id !== databaseSubject)
+      return { success: false, error: 'Sign in to continue', code: '42501' };
     const { data: userData } = await client.auth.getUser().catch(() => ({ data: { user: null } }));
     if (!userData?.user || userData.user.id !== sessionData.session.user?.id) return { success: false, error: 'Sign in to continue', code: '42501' };
     let isAdmin = false;
@@ -450,16 +476,24 @@ function registerDatabaseHandler(channel, handler) {
 }
 
 // Identifier lookup never exposes profile data before authentication.
-// Trusted bundled frames may read local history while offline; no cloud lookup or credential reaches the renderer.
+// The SQLite store is campus-wide and the main process verifies that scope.
 ipcMain.handle('local-api-read', async (event, input) => {
   if (!isTrustedDatabaseCaller(event)) return {success:false,error:'Untrusted caller'};
+  const healthCheck = input?.path === '/api/health' && input?.method === 'GET';
+  await databaseSessionSync.catch(() => {});
+  if (!healthCheck && (!databaseSubject || !campusHistoryAllowed))
+    return {success:false,error:'A campus administrator session is required for local history.'};
+  const subject = databaseSubject;
   try {
     const dbPath = path.resolve(process.env.ECOTRACK_SQLITE_DB_PATH || path.join(__dirname, '../backend/telemetry.db'));
-    return {success:true,...await require('./telemetry-local').requestLocalRead(input, {
+    const result = await require('./telemetry-local').requestLocalRead(input, {
       backendUrl:process.env.BACKEND_URL || 'http://localhost:5000',
       keyPath:path.join(path.dirname(dbPath),'.ecotrack-monitoring-admin.key'),
       adminToken:process.env.ECOTRACK_MONITOR_ADMIN_TOKEN
-    })};
+    });
+    if (!healthCheck && (databaseSubject !== subject || !campusHistoryAllowed))
+      return {success:false,error:'The active administrator session changed.'};
+    return {success:true,...result};
   } catch (error) { return {success:false,error:error.message || 'Local read failed.'}; }
 });
 
@@ -500,32 +534,13 @@ registerDatabaseHandler('monitoring-sync-registry', async () => {
       keyPath:path.join(path.dirname(dbPath),'.ecotrack-monitoring-admin.key'),adminToken:process.env.ECOTRACK_MONITOR_ADMIN_TOKEN
     });
   } catch (error) {
-    return {success:false,error:error?.message || 'Registered AC devices could not be synchronized. Refresh to retry.',
+    return {success:false,error:error?.message || 'Registered AC controllers could not be synchronized. Refresh to retry.',
       code:error?.code || 'REGISTRY_SYNC_UNAVAILABLE',registry_preserved:true};
   }
 });
 
 registerDatabaseHandler('sensor-create-asset', async (_event, input) =>
   require('./sensor-assets').createSensorAsset(getSupabaseAdmin(), input));
-
-ipcMain.handle('auth-lookup-user', async (event, identifier) => ({
-  success: isTrustedDatabaseCaller(event),
-  candidates: isTrustedDatabaseCaller(event) && String(identifier || '').includes('@') ? [String(identifier).trim().toLowerCase()] : []
-}));
-
-// Preserve the channel for older renderers, with a real Auth session instead of table passwords.
-ipcMain.handle('auth-admin-fallback-login', async (event, input = {}) => {
-  if (!isTrustedDatabaseCaller(event)) return { success: false, error: 'Untrusted caller' };
-  const client = getSupabaseAdmin();
-  if (!client || !input.username || !input.password) return { success: false };
-  try {
-    const { data, error } = await client.functions.invoke('account-login', { body: { identifier: input.username, password: input.password } });
-    if (error || !data?.access_token || !data?.refresh_token) return { success: false, error: 'Name/phone sign-in is unavailable or credentials are invalid. Try your account email.' };
-    const session = await client.auth.setSession(data);
-    if (session.error || !session.data.session) return { success: false };
-    return { success: true, user: session.data.user, session: session.data.session };
-  } catch (_) { return { success: false }; }
-});
 
 ipcMain.handle('auth-register-admin', async (event, input = {}) => {
   if (!isTrustedDatabaseCaller(event)) return { success: false, error: 'Untrusted caller', code: '42501' };
@@ -593,7 +608,7 @@ registerDatabaseHandler('staff-create', async (event, staffData = {}) => {
   const { operationId, ...profile } = staffData;
   const { data, error } = await getSupabaseAdmin().functions.invoke('provision-staff', { body: { profile, operationId } });
   if (error || !data?.profile) return { success: false, error: await readProvisioningError(error, data) };
-  return { success: true, data: data.profile };
+  return { success: true, data: data.profile, emailSent: data.emailSent === true };
 });
 
 registerDatabaseHandler('staff-edit', async (event, input = {}) => {
@@ -993,15 +1008,23 @@ function createWindow() {
     if (!entry) {
       const request_id = require('crypto').randomUUID();
       const request = { sender: mainWindow.webContents, callback, devices, presented: false };
-      request.timer = setTimeout(() => { bluetoothSelections.delete(request_id); callback(''); }, 30000);
+      request.expire = () => {
+        if (bluetoothSelections.get(request_id) !== request) return;
+        bluetoothSelections.delete(request_id);
+        request.sender.send('bluetooth-select-ended', {request_id, reason:'timeout'});
+        request.callback('');
+      };
+      request.timer = setTimeout(request.expire, 30000);
       bluetoothSelections.set(request_id, request);
       entry = [request_id, request];
     }
     const [request_id, request] = entry;
-    request.devices = devices;
-    if (devices.length && !request.presented) {
+    request.devices = [...new Map([...request.devices, ...devices].map(device => [device.deviceId, device])).values()];
+    if (request.devices.length && !request.presented) {
       request.presented = true;
-      mainWindow.webContents.send('bluetooth-select-request', { request_id, devices });
+      clearTimeout(request.timer);
+      request.timer = setTimeout(request.expire, 30000);
+      mainWindow.webContents.send('bluetooth-select-request', {request_id, devices:request.devices});
     }
   });
   mainWindow.webContents.session.setBluetoothPairingHandler((details, callback) => {

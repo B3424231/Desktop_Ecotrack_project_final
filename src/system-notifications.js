@@ -1,9 +1,11 @@
 'use strict';
 
-function registerSystemNotifications({ ipcMain, Notification, isTrustedCaller, focusMainWindow, getWindow, icon, logger = console }) {
+function registerSystemNotifications({ ipcMain, Notification, isTrustedCaller, getRecipient, focusMainWindow, getWindow, icon, logger = console }) {
   const active = new Set();
   ipcMain.handle('system-notification-show', (_event, payload) => {
     if (!isTrustedCaller(_event)) return { success: false, error: 'Untrusted caller' };
+    const recipient = getRecipient();
+    if (!recipient) return { success: false, error: 'Sign in to receive system notifications' };
     if (!payload || typeof payload.title !== 'string' || !payload.title.trim() || payload.title.length > 200 ||
         typeof payload.body !== 'string' || !payload.body.trim() || payload.body.length > 10000) {
       return { success: false, error: 'Invalid notification' };
@@ -18,10 +20,10 @@ function registerSystemNotifications({ ipcMain, Notification, isTrustedCaller, f
       const notice = new Notification({ title: payload.title, body: payload.body, icon });
       active.add(notice);
       notice.on('click', () => {
+        if (!active.delete(notice) || getRecipient() !== recipient) return;
         focusMainWindow();
         const window = getWindow();
         if (window && !window.isDestroyed()) window.webContents.send('system-notification-clicked', context);
-        active.delete(notice);
       });
       // A timed-out Windows toast remains clickable in Action Center.
       notice.on('close', details => { if (details?.reason !== 'timedOut') active.delete(notice); });
@@ -40,5 +42,11 @@ function registerSystemNotifications({ ipcMain, Notification, isTrustedCaller, f
       return { success: false, error: 'System notification could not be shown' };
     }
   });
+  return function closeNotifications() {
+    for (const notice of active) {
+      try { notice.close(); } catch (_) {}
+    }
+    active.clear();
+  };
 }
 module.exports = { registerSystemNotifications };

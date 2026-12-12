@@ -9,7 +9,6 @@ body[data-device-scheduler] .sched-interval-box input[type="number"] { width:56p
 body[data-device-scheduler] .sched-interval-box input::placeholder { color:var(--eco-muted); font-size:12px; }
 body[data-device-scheduler] .sched-interval-box { min-width:230px; position:relative; }
 html body.app-shell[data-device-scheduler] .eco-scheduler-table .sched-table-row { background:var(--eco-surface)!important; }
-html body.app-shell[data-device-scheduler] .eco-scheduler-table .sched-table-row:hover { background:var(--eco-raised)!important; }
 html body.app-shell[data-device-scheduler] .eco-scheduler-table .sched-table-row > td { vertical-align:middle!important; background:inherit!important; }
 html body.app-shell[data-device-scheduler] .eco-scheduler-table .sched-time-trigger,
 html body.app-shell[data-device-scheduler] .eco-scheduler-table .sched-interval-box { height:72px!important; min-height:72px; }
@@ -56,7 +55,7 @@ html body.app-shell[data-device-scheduler] .eco-scheduler-table :is(th,td) { pad
 @media(max-width:999px) { body[data-device-scheduler] .scheduler-pin-hint { display:none; } }
 
 /* Keep wake, sleep and interval together; device metadata stays under its name. */
-html:not([data-eco-mode="controller"]) body[data-device-scheduler] .eco-scheduler-table :is(th,.sched-table-row>td):is(:nth-child(1),:nth-child(3),:nth-child(7)) { display:none!important; }
+html:not([data-eco-mode="controller"]) body[data-device-scheduler] .eco-scheduler-table :is(th,.sched-table-row>td):is(:nth-child(1),:nth-child(3)) { display:none!important; }
 html:not([data-eco-mode="controller"]) body[data-device-scheduler] .eco-scheduler-table { min-width:820px!important; }
 html:not([data-eco-mode="controller"]) body[data-device-scheduler] .eco-scheduler-table :is(th:last-child,td:last-child) { min-width:100px!important; }
 body[data-device-scheduler] .sched-device-meta { display:block; margin-top:6px; color:var(--eco-secondary); font-size:12px; font-weight:400; line-height:1.45; }
@@ -65,3 +64,96 @@ body[data-device-scheduler] .scheduler-table-scroll { scroll-padding-inline:190p
 html body.app-shell[data-device-scheduler] .eco-scheduler-table .sched-time-trigger { min-width:132px!important; }
 
 html body.app-shell[data-device-scheduler] .eco-scheduler-table .sched-device-name .scheduler-device-state > span { color:inherit!important; }
+
+/* Keep reporting hours and their units together at any display scale. */
+html body.app-shell[data-device-scheduler] #acs-hours .eco-scheduler-table { width:100%; min-width:0!important; }
+#acs-hours .eco-scheduler-table { display:block; container: reporting / inline-size; }
+#acs-hours .eco-scheduler-table thead { position:absolute!important; width:1px; height:1px; clip-path:inset(50%); overflow:hidden; }
+#acs-hours .eco-scheduler-table tbody { display:block; }
+#acs-hours .sched-table-row {
+  display:grid;
+  grid-template-columns:repeat(3,minmax(0,1fr));
+  grid-template-areas:"identity identity state" "wake sleep interval" "actions actions actions";
+  align-items:start; padding:clamp(.9rem,2cqi,1.5rem); gap:1rem;
+}
+html[data-eco-mode="controller"] #acs-hours .sched-table-row {
+  grid-template-areas:"identity identity state" "aircon type target" "mode power ." "wake sleep interval" "actions actions actions";
+}
+#acs-hours .sched-table-row + .sched-table-row { margin-top:.8rem; }
+html body.app-shell[data-device-scheduler] #acs-hours .sched-table-row > td {
+  position:static; min-width:0!important; max-width:none; padding:0!important; border:0!important; box-shadow:none;
+}
+#acs-hours .sched-table-row > td::before { content:attr(data-field-label); display:block; margin-bottom:.4rem; font-size:.8rem; font-weight:600; color:var(--eco-secondary); }
+#acs-hours .sched-table-row > td:nth-child(1) { grid-area:aircon; }
+#acs-hours .sched-table-row > td:nth-child(2) { grid-area:identity; }
+#acs-hours .sched-table-row > td:nth-child(3) { grid-area:type; }
+#acs-hours .sched-table-row > td:nth-child(4) { grid-area:target; }
+#acs-hours .sched-table-row > td:nth-child(5) { grid-area:mode; }
+#acs-hours .sched-table-row > td:nth-child(6) { grid-area:power; }
+#acs-hours .sched-table-row > td:nth-child(7) { grid-area:state; justify-self:end; text-align:end; }
+#acs-hours .sched-table-row > td:nth-child(8) { grid-area:wake; }
+#acs-hours .sched-table-row > td:nth-child(9) { grid-area:sleep; }
+#acs-hours .sched-table-row > td:nth-child(10) { grid-area:interval; }
+#acs-hours .sched-table-row > td:last-child { grid-area:actions; display:flex; flex-wrap:wrap; flex-direction:row-reverse; align-items:center; gap:.75rem; }
+#acs-hours .sched-table-row > td:is(:nth-child(7),:last-child)::before, #acs-hours .sched-time-trigger-label { display:none; }
+#acs-hours .sched-display-name { font-size:1.15rem; font-weight:700; }
+#acs-hours .sched-table-row .device-scheduler-status { min-width:0; margin:0 auto 0 0; }
+html body.app-shell[data-device-scheduler] #acs-hours .sched-table-row :is(.sched-time-trigger,.sched-interval-box) {
+  display:flex; align-items:center; justify-content:flex-start; gap:.65rem; padding:.35rem .75rem!important;
+  width:100%!important; min-width:0!important; max-width:none!important; height:3.5rem!important; min-height:0!important; box-sizing:border-box;
+}
+html body.app-shell[data-device-scheduler] #acs-hours .sched-interval-box { border:1px solid var(--eco-input-border); border-radius:.75rem; justify-content:space-between; }
+#acs-hours .scheduler-loading-row > td::before { content:""; width:5rem; height:.75rem; background:var(--eco-border); border-radius:.25rem; }
+#acs-hours .scheduler-loading-row .eco-skeleton { width:min(12rem,75%); height:1rem; border-radius:.35rem; }
+#acs-hours .scheduler-loading-row > td:nth-child(7) .eco-skeleton { width:5rem; height:2rem; border-radius:1rem; }
+#acs-hours .scheduler-loading-row > td:nth-last-child(-n+4) .eco-skeleton { width:100%; height:3.5rem; border-radius:.75rem; }
+#acs-hours .scheduler-loading-row > td:last-child .eco-skeleton { width:10rem; height:2.5rem; }
+@container reporting (max-width:38rem) {
+  #acs-hours .sched-table-row { grid-template-columns:repeat(2,minmax(0,1fr)); grid-template-areas:"identity state" "wake sleep" "interval interval" "actions actions"; }
+  html[data-eco-mode="controller"] #acs-hours .sched-table-row { grid-template-areas:"identity state" "aircon type" "target mode" "power power" "wake sleep" "interval interval" "actions actions"; }
+}
+@container reporting (max-width:23rem) {
+  #acs-hours .sched-table-row, html[data-eco-mode="controller"] #acs-hours .sched-table-row { grid-template-columns:minmax(0,1fr); grid-template-areas:"identity" "state" "aircon" "type" "target" "mode" "power" "wake" "sleep" "interval" "actions"; }
+  html:not([data-eco-mode="controller"]) #acs-hours .sched-table-row { grid-template-areas:"identity" "state" "wake" "sleep" "interval" "actions"; }
+  #acs-hours .sched-table-row > td:nth-child(7) { justify-self:start; text-align:start; }
+}
+
+/* Let a single empty row use the reporting panel's available width and height. */
+#acs-hours .scheduler-table-scroll:has(.scheduler-empty-row),
+#acs-hours .eco-scheduler-table:has(.scheduler-empty-row),
+#acs-hours tbody:has(> .scheduler-empty-row),
+#acs-hours .scheduler-empty-row,
+#acs-hours .scheduler-empty-row > td {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+#acs-hours .scheduler-empty-row > td { place-items: center; }
+#acs-hours .scheduler-empty-row > td > div {
+  width: 100%;
+  max-width: 42rem;
+  padding-block: clamp(1rem, 4vh, 3rem);
+  text-align: center;
+}
+#acs-hours .scheduler-empty-row h4 {
+  margin: 0;
+  font-size: clamp(1.25rem, 2vw, 1.75rem);
+  line-height: 1.25;
+  white-space: normal;
+}
+#acs-hours .scheduler-empty-row p {
+  max-width: 48ch;
+  margin: .65rem 0 0;
+  font-size: 1rem;
+  white-space: normal;
+}
+#acs-hours .scheduler-empty-row > td > div > div {
+  width: clamp(4rem, 7vw, 6rem);
+  height: clamp(4rem, 7vw, 6rem);
+  margin-bottom: clamp(1rem, 3vh, 2rem);
+}
+#acs-hours .scheduler-empty-row svg { width: 48%; height: 48%; }
+#acs-hours .scheduler-empty-row a {
+  margin-top: clamp(1.25rem, 3.5vh, 2.5rem);
+  padding: .75rem 1.25rem;
+  font-size: .95rem;
+}

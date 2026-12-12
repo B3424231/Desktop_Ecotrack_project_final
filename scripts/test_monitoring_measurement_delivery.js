@@ -70,6 +70,45 @@ const load=file=>fs.readFileSync(path.join(fs.existsSync(path.join(overlay,file)
   assert.deepEqual((await insert({...at('2026-10-26T10:00:10Z'),control_snapshot:JSON.stringify(explicit)}))[0].control_snapshot,explicit);
   const total=(await db.query('SELECT count(*)::integer AS count FROM telemetry')).rows[0].count;
   assert.equal(total,10);
+  await db.exec('ALTER TABLE nodes ADD COLUMN IF NOT EXISTS rotation_rpm double precision');
+  await db.exec(load('supabase/migrations/202610230001_measurement_outbox.sql'));
+  const noRpmMigration='supabase/migrations/20261110142000_record_no_rpm_device_readings.sql';
+  await db.exec(load(noRpmMigration));
+  await db.exec(load(noRpmMigration));
+  await db.exec(`INSERT INTO ecotrack_private.device_credentials(device_id,node_id,token_hash)
+    VALUES('esp32s3-a1b2c3d4e5f6','sensor',sha256(convert_to(repeat('a',64),'UTF8')));
+   INSERT INTO ecotrack_device_state(node_id,device_id,last_seen,latest_ir)
+    VALUES('sensor','esp32s3-a1b2c3d4e5f6','2026-10-26T10:00:07Z',
+    '{"protocol":"TCL112AC","raw_count":237,"received_at":"2026-10-26T10:00:07Z","state":{"power":false,"temp":23,"fan":"auto"}}');`);
+  const device='esp32s3-a1b2c3d4e5f6';
+  const reading=(sequence,fields)=>({node_id:'sensor',boot_id:device+'-2',report_id:device+'-2-'+sequence,
+   sequence,observed_at:'2026-10-26T10:00:09Z',interval_seconds:5,rotation_quality:'missing',...fields});
+  const upload=async sample=>(await db.query('SELECT public.ecotrack_upload_measurements($1,$2,$3::jsonb) AS receipt',
+   [device,'a'.repeat(64),JSON.stringify([sample])])).rows[0].receipt;
+  const saved=async sample=>(await db.query('SELECT * FROM telemetry WHERE id=$1',['cloud_'+sample.report_id])).rows[0];
+  const battery=reading(1,{battery:3.8});
+  assert.deepEqual((await upload(battery)).acknowledged_ids,[battery.report_id]);
+  const batteryRow=await saved(battery);
+  assert.equal(Number(batteryRow.battery),3.8);
+  assert.equal(batteryRow.aircon_id,'ac-sensor');
+  assert.equal(batteryRow.ac_on,null);
+  assert.equal(batteryRow.rotation_rpm,null);
+  assert.deepEqual(batteryRow.control_snapshot.observed_remote_state,{power:false,temp:23,fan:'auto'});
+  await upload(battery);
+  await assert.rejects(upload({...battery,battery:4}),/different contents/);
+  await assert.rejects(upload(reading(2,{battery:5})),/Invalid raw single-cell battery/);
+  const wifi=reading(2,{rssi:-62,observed_at:'2026-10-26T10:00:06Z'});
+  await upload(wifi);
+  const wifiRow=await saved(wifi);
+  assert.equal(Number(wifiRow.rssi),-62);
+  assert.equal(wifiRow.battery,null);
+  assert.deepEqual(wifiRow.control_snapshot.observed_remote_state,{temp:26});
+  const heartbeat=reading(3,{rssi:0});
+  await upload(heartbeat);
+  assert.equal(await saved(heartbeat),undefined);
+  await db.exec("UPDATE nodes SET device_mode='controller' WHERE id='sensor'; UPDATE aircons SET desired_state='{\"power\":false}' WHERE id='ac-sensor'");
+  assert.equal((await insert({temperature:null,rssi:-62})).length,0);
+  console.log('PASS: battery-only and Wi-Fi-only uploads retain their as-of IR settings without RPM.');
   await db.exec('SET ROLE anon');
   await assert.rejects(db.query('SELECT ecotrack_private.monitoring_measurement_aircon(t) FROM public.telemetry t LIMIT 1'),e=>e.code==='42501');
   console.log('PASS: measured temperature/RPM retention, exact AC binding, unknown/OFF power, missing metadata, legacy recording, repeat migration, and private-helper access.');

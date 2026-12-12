@@ -180,7 +180,7 @@ class CloudTelemetryTests(unittest.TestCase):
             def start(self): self.target()
             def is_alive(self): return False
         error = backend.requests.ConnectionError('HTTPSConnectionPool: NameResolutionError: getaddrinfo failed')
-        with patch.dict(os.environ, {'ECOTRACK_TELEMETRY_SYNC':'1'}), patch.object(backend, '_telemetry_sync_thread', None), patch.object(backend, '_telemetry_sync_stop', Stop()), patch.object(backend.threading, 'Thread', Thread), patch.object(backend.requests, 'get', side_effect=[error, self.response([self.row('telem_b', created='2026-10-02T10:00:30+00:00', ac_on=True)]), self.response([])]), patch('builtins.print', side_effect=lambda *args: messages.append(' '.join(map(str,args)))):
+        with patch.dict(os.environ, {'ECOTRACK_TELEMETRY_SYNC':'1'}), patch.object(backend, '_telemetry_sync_thread', None), patch.object(backend, '_telemetry_sync_stop', Stop()), patch.object(backend.threading, 'Thread', Thread), patch.object(backend, 'sync_cloud_device_events_once', return_value=0), patch.object(backend.requests, 'get', side_effect=[error, self.response([self.row('telem_b', created='2026-10-02T10:00:30+00:00', ac_on=True)]), self.response([])]), patch('builtins.print', side_effect=lambda *args: messages.append(' '.join(map(str,args)))):
             backend.start_telemetry_sync()
         self.assertLessEqual(waits[0], 2)
         self.assertEqual(waits[1], 15)
